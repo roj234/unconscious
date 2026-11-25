@@ -1,6 +1,7 @@
 import {pipeline} from "node:stream/promises";
 import {createReadStream} from "node:fs";
 import {stat} from "node:fs/promises";
+import path from "node:path";
 
 const NOT_EXIST_STAT = {isDirectory: () => false, isFile: () => false, size: 0, notExist: true};
 
@@ -35,7 +36,11 @@ export const serveFile = async (ctx, info, filePath) => {
 
 	const fileSize = info.size;
 	const fileType = info.type || "application/octet-stream";
-	const cacheControl = info.volatile ? 'public, no-cache, max-age=3600' : 'public, max-age=31536000, immutable';
+	const cacheControl = info.volatile ? 'public, no-cache' : 'public, max-age=31536000, immutable';
+
+	ctx.res.setHeader("Access-Control-Expose-Headers", "*");
+	ctx.res.setHeader("X-MTime", info.lastModified);
+	ctx.res.setHeader("X-Name", encodeURIComponent(info.name || path.basename(filePath)));
 
 	// 检查并解析 Range 头
 	let range = ctx.req.headers['range'];
@@ -81,6 +86,7 @@ export const serveFile = async (ctx, info, filePath) => {
 			'Accept-Ranges': 'bytes'
 		});
 
+		if (ctx.req.method === 'HEAD') return ctx.res.end();
 		// 管道部分内容
 		return pipeline(createReadStream(filePath, { start, end }), ctx.res);
 	}
@@ -97,7 +103,6 @@ export const serveFile = async (ctx, info, filePath) => {
 	if (name) headers['Content-Disposition'] = `attachment; filename="${encodeURIComponent(name)}"`;
 
 	ctx.res.writeHead(200, headers);
-	if (ctx.req.method === 'HEAD') return;
-
+	if (ctx.req.method === 'HEAD') return ctx.res.end();
 	return pipeline(createReadStream(filePath), ctx.res);
 }

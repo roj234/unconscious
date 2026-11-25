@@ -553,12 +553,11 @@ test('update validation and out-of-range', async (t) => {
 
 	await db.append(Uint8Array.from([1]), 1, 100);
 
-	// 超长同步抛
-	assert.throws(() => db.update(new Map([[0, new Uint8Array(MAX_DATA_LEN + 1)]])), RangeError);
 	// 非法 id 同步抛
-	assert.throws(() => db.update(new Map([[-1, Uint8Array.from([1])]])), TypeError);
-	assert.throws(() => db.update(new Map([[1.5, Uint8Array.from([1])]])), TypeError);
+	assert.throws(() => db.update(new Map([[-1, Uint8Array.from([1])]])), RangeError);
+	assert.throws(() => db.update(new Map([[1.5, Uint8Array.from([1])]])), RangeError);
 	// 越界异步 reject（提交时才校验 id 范围）
+	await assert.rejects(() => db.update(new Map([[0, new Uint8Array(MAX_DATA_LEN + 1)]])), RangeError);
 	await assert.rejects(() => db.update(new Map([[5, Uint8Array.from([1])]])), RangeError);
 });
 

@@ -20,9 +20,10 @@ const namedDestruct = specs => `{ ${specs.map(({name, alias}) => name === alias 
  *
  * @param {string} path 模块名，会注入成 `__moduleId`
  * @param {string} code 原始源码
+ * @param {boolean} [main]
  * @returns {string}
  */
-function bundleModule(path, code) {
+function bundleModule(path, code, main) {
 	let temp = 0;
 	/** 生成不撞名的临时变量 */
 	const nextTmp = () => '__tmp_' + temp++;
@@ -83,7 +84,7 @@ function bundleModule(path, code) {
 		}
 
 		// 模块初始化完再回填一次，免得循环引用拿到 undefined
-		if (live.length) out += `__onload(${quote(node.source)}, () => {${live.join('')}});`;
+		if (live.length) out += `__onload(${quote(node.source)}, ${quote(path)}, () => {${live.join('')}});`;
 		return out;
 	};
 
@@ -158,7 +159,7 @@ function bundleModule(path, code) {
 				edits.push({start: node.start, end: node.end, text: transformExport(node)});
 			break;
 			case 'importMeta':
-				metaUsed = 'const __meta = {url: "file:///" + __moduleId};\n';
+				metaUsed = `const __meta = {url: "file:///" + __moduleId, main: ${!!main}};\n`;
 				edits.push({start: node.start, end: node.end, text: '__meta'});
 			break;
 			case 'importDynamic':
@@ -321,7 +322,7 @@ export function createSandbox(
 
 	const execute = (moduleName, code, env, argv) => RPC('eval', [
 		moduleName,
-		bundleModule(moduleName, code),
+		bundleModule(moduleName, code, true),
 		env,
 		argv
 	]);

@@ -269,6 +269,9 @@ textarea.text-input {
             .del {
                 display: block;
             }
+            & input {
+                padding-right: 28px;
+            }
         }
 
         .del {

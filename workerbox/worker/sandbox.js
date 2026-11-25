@@ -15,6 +15,7 @@ import {
 import {inspect, INSPECT_ALL} from "@roj234/util-inspect";
 import {immutableObjectMap} from "@roj234/shared/objects";
 import {setSecrets, setupNetworkGuard} from "./net-guard.js";
+import {parseArgs} from "@roj234/util-parseargs";
 
 // ===== Helper functions =====
 
@@ -109,20 +110,20 @@ const init = ([permissions, hm, prefix]) => {
 
 		const pathModule = immutableObjectMap({ ...emulatedPath, default: emulatedPath });
 
-		const util = immutableObjectMap({ inspect: (arg1) => inspect(arg1, INSPECT_ALL) });
+		const util = immutableObjectMap({ inspect: (arg1) => inspect(arg1, INSPECT_ALL), parseArgs });
 
 		Object.freeze(Buffer);
 		Object.freeze(emulatedFs)
 		Object.freeze(emulatedPath);
 
-		// buffer polyfill 依赖它，所以我就不独立打包了
-		nodeModules.set('base64', immutableObjectMap({
+		nodeModules.set('@roj234/shared/base64', immutableObjectMap({
 			createBase64Encoder,
 			createBase64Decoder,
 			base64Encode,
 			base64DecodeToUint8Array,
 			base64DecodeToString
 		}));
+		nodeModules.set('@roj234/util-inspect', immutableObjectMap({ inspect }));
 
 		nodeModules.set('buffer', bufferModule);
 		nodeModules.set('fs', fsModule);
@@ -184,7 +185,7 @@ const init = ([permissions, hm, prefix]) => {
 };
 
 let timerStart = 0;
-const onload = (module, callback) => moduleCache.get(module)?.then?.(callback);
+const onload = (module, owner, callback) => moduleCache.get(resolvePath(module, owner))?.then?.(callback);
 
 /**
  * 执行代码
@@ -195,7 +196,6 @@ const onload = (module, callback) => moduleCache.get(module)?.then?.(callback);
  * @returns {*}
  */
 const _eval = async ([path, code, env, argv]) => {
-	const fn = createFunction(code);
 	try {
 		const argvArr = process.argv;
 		argvArr[1] = path || 'inlineModule';
@@ -208,25 +208,28 @@ const _eval = async ([path, code, env, argv]) => {
 			Object.assign(pe, env);
 		}
 
-		const promise = fn.call(env, onload, {});
-		if (path) moduleCache.set(path, promise);
-		return await promise;
+		return await loadModule(path, code, true);
 	} finally {
 		resetFakeConsole();
-
-		const timerEnd = setTimeout(() => {});
-		for (; timerStart < timerEnd; timerStart++) clearTimeout(timerStart);
+		//const timerEnd = setTimeout(() => {});
+		//for (; timerStart < timerEnd; timerStart++) clearTimeout(timerStart);
 	}
 };
 
-const loadModule = async (path, code) => {
+const loadModule = async (path, code, returnWhich) => {
 	const fn = createFunction(code, path);
 	const exports = Object.create(null);
 	moduleCache.set(path, exports);
-	await fn(onload, exports);
+	let ret;
+	try {
+		ret = await fn(onload, exports);
+	} catch (e) {
+		moduleCache.delete(path);
+		throw e;
+	}
 	if (!('default' in exports)) exports.default = immutableObjectMap(exports);
 	Object.freeze(exports);
-	return exports;
+	return returnWhich ? ret : exports;
 };
 
 /**
@@ -341,7 +344,7 @@ const global = {
 				return import(name);
 			}
 			if (name.startsWith("file:")) {
-				const rawPart = name.slice("file:///".length);
+				const rawPart = name.slice("file://".length);
 				name = emulatedPath.resolve(decodeURIComponent(rawPart));
 				isSystemModule = false;
 				break found;

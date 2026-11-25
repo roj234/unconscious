@@ -1,6 +1,6 @@
 {
   "name": "@roj234/ws",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "license": "BSD-3-Clause",
   "description": "Slightly faster ws alternate",

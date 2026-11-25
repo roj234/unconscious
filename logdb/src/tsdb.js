@@ -455,7 +455,7 @@ export class TSDB {
 	 * @param {Map<number, Uint8Array>} updates
 	 * @returns {Promise<void>}
 	 */
-	async update(updates) {
+	update(updates) {
 		const ids = [...updates.keys()].sort((a, b) => a - b);
 		if (!ids.every(s => Number.isSafeInteger(s) && s >= 0)) throw new RangeError("Some indices are invalid.");
 

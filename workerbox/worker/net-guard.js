@@ -32,7 +32,7 @@ function resolveURL(input) {
 	try {
 		return new URL(raw);
 	} catch {
-		throw new DOMException(`Relative url is not allowed: `+raw, DENY_NAME);
+		throw new DOMException(`Failed to fetch `+raw, DENY_NAME);
 	}
 }
 
@@ -45,7 +45,7 @@ export const setupNetworkGuard = (newGlobal) => {
 
 	function assertAllowed(input) {
 		const url = resolveURL(input);
-		if (allowlist && !regexTest.call(allowlist, url.href)) throw new DOMException(`This url is not in whitelist: ${url}`, DENY_NAME);
+		if (allowlist && !regexTest.call(allowlist, url.href)) throw new DOMException(`Failed to fetch `+url, DENY_NAME);
 		return url;
 	}
 

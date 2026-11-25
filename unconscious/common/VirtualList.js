@@ -45,6 +45,7 @@ export class VirtualList {
 	#scrolling = 0;
 
 	#horizontal;
+	#noImmediateUpdate;
 
 	/**
 	 * 返回 scrollTop 所在的第一个可见项目索引。
@@ -178,6 +179,8 @@ export class VirtualList {
 		this.#itemAsKey = config.itemKey;
 		this.onReuse = config.onReuse || (this.#itemAsKey ? (node, item, i, nowKey) => node[ITEM_KEY] === nowKey : null);
 		this.#horizontal = config.horizontal;
+		// WIP
+		this.#noImmediateUpdate = config.noEager;
 
 		this._dirty = !!(this.items = config.data);
 
@@ -269,6 +272,7 @@ export class VirtualList {
 		const value = this.getValue(i);
 		if (!value) return;
 		delete value[ITEM_VAL];
+		delete value[ITEM_KEY];
 
 		this._height = 0;
 		if (i < this._start) {
@@ -500,6 +504,6 @@ export class VirtualList {
 		this._start = startIndex;
 		this._end = endIndex;
 
-		return viewStart != null && newElements.length && this.#onResize(newElements, viewStart);
+		if (!this.#noImmediateUpdate) return viewStart != null && newElements.length && this.#onResize(newElements, viewStart);
 	}
 }

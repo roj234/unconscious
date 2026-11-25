@@ -178,7 +178,7 @@ export async function makeBrotliZip(zipWriter, folderPath, filter) {
 
 			if (entry.isDirectory()) {
 				await walk(fullPath);
-			} else if (entry.isFile()) {
+			} else if (entry.isFile() || entry.isSymbolicLink()) {
 				const compression = filter(relPath);
 				// 明确返回 false / null / undefined 则跳过
 				if (compression === false || compression == null) continue;
