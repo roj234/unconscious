@@ -78,6 +78,23 @@ test('useFloat32 用 float32 编码，精度相应降低', () => {
 	assert.equal(decodeMsg(encodeMsg(1.5, {useFloat32: true})), 1.5);
 });
 
+test("useFloat32='auto' 只在能无损表示时用 float32", () => {
+	const lossless = [1.5, -0.25, 0.5, 2.25, 1.5 * 2 ** 100, 2 ** -24, Math.fround(0.1), Infinity];
+	for (const value of lossless) {
+		const bytes = encodeMsg(value, {useFloat32: 'auto'});
+		assert.equal(bytes[0], 0xca, `应有损可表示: ${value}`);
+		assert.equal(bytes.length, 5);
+		assert.equal(decodeMsg(bytes), value, `无损: ${value}`);
+	}
+
+	const lossy = [0.1, Math.PI, 1e-45, 1e40, 1234567890.123, Number.MAX_VALUE, 5e-324, -0.3, NaN];
+	for (const value of lossy) {
+		const bytes = encodeMsg(value, {useFloat32: 'auto'});
+		assert.equal(bytes[0], 0xcb, `不可无损表示: ${value}`);
+		assert.equal(decodeMsg(bytes), value, `无损: ${value}`);
+	}
+});
+
 test('字符串长度使用 fixstr / str8 / str16 / str32', () => {
 	const cases = [
 		[0, 0xa0], [1, 0xa1], [31, 0xbf],

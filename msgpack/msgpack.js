@@ -472,8 +472,12 @@ class MsgpackEncoder {
 	#sortKeys;
 	/** @type {boolean} */
 	#ignoreUndefined;
-	/** @type {boolean} */
-	#useFloat32;
+	/**
+	 * 浮点编码模式：
+	 * 0 = float64；1 = float32；2 = 按需转 float32
+	 * @type {number}
+	 */
+	#floatMode;
 
 	/**
 	 * @param {any} data
@@ -483,7 +487,7 @@ class MsgpackEncoder {
 	 * @param {Function} [options.replacer] 编码前转换对象的钩子。
 	 * @param {boolean} [options.sortKeys=false] 是否对对象键排序。
 	 * @param {boolean} [options.ignoreUndefined=true] 忽略值为 undefined 的字段。
-	 * @param {boolean} [options.useFloat32=false] 浮点用 float32 而不是 float64。
+	 * @param {boolean | 'auto'} [options.useFloat32=false] 浮点用 float32 而不是 float64。
 	 */
 	encode(data, onChunk, options = {}) {
 		if (data === undefined) return;
@@ -495,7 +499,8 @@ class MsgpackEncoder {
 		this.#replacer = options.replacer ?? AS_IS;
 		this.#sortKeys = options.sortKeys;
 		this.#ignoreUndefined = options.ignoreUndefined ?? true;
-		this.#useFloat32 = options.useFloat32;
+		const uf = options.useFloat32;
+		this.#floatMode = uf === "auto" ? 2 : uf === true ? 1 : 0;
 
 		this.#encode(data);
 		this.#flush(1/0);
@@ -580,7 +585,8 @@ class MsgpackEncoder {
 				this.#off += 8;
 			}
 		} else {
-			if (this.#useFloat32) {
+			const mode = this.#floatMode;
+			if (mode && (mode === 1 || Math.fround(val) === val)) {
 				this.#buf[this.#off++] = 0xca;
 				this.#view.setFloat32(this.#off, val);
 				this.#off += 4;

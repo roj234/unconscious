@@ -169,7 +169,7 @@ function bundleModule(path, code, main) {
 	}
 
 	let out = applyEdits(code, edits);
-	if (path?.endsWith(".cjs")) out = `const module = {exports};`+out+"\n;Object.assign(exports,module.exports)";
+	if (path && /\.cjs(\?|$)/i.test(path)) out = `const module = {exports};`+out+"\n;Object.assign(exports,module.exports)";
 	return `const __moduleId=${quote(path || 'inlineModule')};\n`+metaUsed+out;
 }
 //endregion

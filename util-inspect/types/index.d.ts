@@ -6,7 +6,7 @@ type Replacer = (this: any, key: string, value: any) => any;
  * @param replacer
  * @param [indent=2]
  */
-export function inspect(value: any, replacer?: Replacer, indent?: number): number;
+export function inspect(value: any, replacer?: Replacer, indent?: number): string;
 
 /**
  * 将 TypedArray 格式化为类似 Buffer 的短字符串

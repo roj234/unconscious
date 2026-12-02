@@ -73,10 +73,14 @@ export interface MsgpackEncodeOptions {
      */
     replacer?: (obj: Object) => Object;
     /**
-     * Use float32 instead of float64 to save non-integral numbers.
+     * 浮点数编码方式。
+     * - `false`：总是用 float64（默认）
+     * - `true`：总是用 float32，**可能丢精度**
+     * - `'auto'`：仅当 float32 能无损表示该值时用 float32（省 4 字节），
+     *   否则回退到 float64。解码结果与原值严格相等。
      * @default false
      */
-    useFloat32?: boolean;
+    useFloat32?: boolean | 'auto';
     /**
      * Sort object keys before encoding. (canonical represent)
      * @default false
@@ -150,5 +154,5 @@ export function encodeMsg(
 
 export function encodeMsg(
     data: any,
-    options?: MsgpackDecodeOptions,
+    options?: MsgpackEncodeOptions,
 ): Uint8Array;
