@@ -1,5 +1,5 @@
 import {deepEqual} from "./deepEqual.js";
-import {isPureObject} from "../shared.js";
+import {isPureObject} from "@roj234/shared";
 
 // llama.cpp的value替换为 type: SCHEMA_VALUES
 export const SCHEMA_VALUES = ["object", "array", "string", "number", "boolean", "null"];

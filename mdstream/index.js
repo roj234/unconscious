@@ -339,7 +339,9 @@ function commitNoValueAttr(p) {
 }
 
 function endElement(p, pending_with_char) {
-	commitNoValueAttr(p);
+	let pen = p.pending;
+	if (pen.endsWith('/')) pen = pen.slice(0, -1);
+	if ((p.pending = pen)) commitNoValueAttr(p);
 
 	p.token = HTML_ELEMENT;
 	if (pending_with_char.endsWith("/>") || VOID_TAGS.has(p.tag_id)) {

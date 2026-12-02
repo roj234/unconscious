@@ -1,0 +1,90 @@
+/* 主题全部走 CSS 变量，可用 style 或外层选择器覆盖 */
+.dv.-default {
+	--text: #1f2430;
+}
+
+.dv {
+	--dv-dim: #8a93a5;
+	--dv-axis: #c9d0dd;
+	--dv-grid: #eef1f6;
+	--dv-card: #fff;
+	--dv-bar-opacity: .75;
+	--dv-line-width: 2;
+	--dv-fill-opacity: .22;
+	--dv-tip-bg: #1f2430;
+	--dv-tip-bd: #1f2430;
+	--dv-tip-text: #fff;
+
+	position: relative;
+	color: var(--text);
+	font: 18px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+	user-select: none;
+
+	.-axis {
+		font-size: 20px;
+	}
+
+	.dv-head { padding: 0 0 8px; }
+	.dv-title { margin: 0; font-size: 15px; font-weight: 600; }
+	.dv-sub { margin: 4px 0 0; font-size: 12px; color: var(--dv-dim); }
+
+	.dv-legend {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 14px;
+		padding: 0 0 6px;
+		font-size: 12px;
+
+		.dv-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+
+		& span {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			cursor: pointer;
+			user-select: none;
+			color: var(--text);
+			transition: opacity .15s;
+			&.off {
+				opacity: .38;
+				& .dv-dot { background: var(--dv-dim) !important; }
+			}
+		}
+	}
+
+	.dv-plot {
+		position: relative;
+		& svg { display: block; width: 100%; height: auto; }
+		& svg text { font-family: inherit; }
+
+		.off {
+			opacity: 0 !important;
+		}
+	}
+
+	.dv-empty {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		font-size: 12px;
+		color: var(--dv-dim);
+		pointer-events: none;
+	}
+}
+
+.dv-tip {
+	position: fixed;
+	z-index: 10;
+	max-width: 280px;
+	padding: 8px 10px;
+	border: 1px solid transparent;
+	border-radius: 8px;
+	font: 12px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+	box-shadow: 0 6px 24px rgb(0 0 0 / .18);
+	pointer-events: none;
+}
+.dv-tip .-row { display: flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--dv-body); }
+.dv-tip .-row i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.dv-tip b { color: var(--dv-title); }

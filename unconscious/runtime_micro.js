@@ -1,7 +1,7 @@
 import {ID_CLASSLIST, ID_EVENTHANDLER, ID_NAMESPACE, ID_STYLELIST} from "./constant.js";
-import {isPureObject} from "./shared.js";
+import {isPureObject} from "@roj234/shared";
 
-export * from './shared.js';
+export * from '@roj234/shared';
 
 /**
  * 创建 DOM 元素

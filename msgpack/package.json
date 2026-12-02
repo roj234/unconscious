@@ -1,6 +1,6 @@
 {
 	"name": "@roj234/msgpack",
-	"version": "2.0.1",
+	"version": "2.1.0",
 	"description": "Msgpack encoder/decoder with schema functionality.",
 	"type": "module",
 	"license": "BSD-3-Clause",

@@ -1,0 +1,20 @@
+{
+  "name": "@roj234/svg-charts",
+  "description": "Interactive SVG Charts for Unconscious.",
+  "version": "1.0.0",
+  "type": "module",
+  "license": "BSD-3-Clause",
+  "exports": {
+    ".": {
+      "types": "./types/Chart.d.ts",
+      "import": "./Chart.js",
+      "default": "./Chart.js"
+    }
+  },
+  "dependencies": {
+    "unconscious": "^2.1.0"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
+  }
+}

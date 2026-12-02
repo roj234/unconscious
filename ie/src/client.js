@@ -1,4 +1,6 @@
 // HMR 客户端
+//import ansiToHtml from "@roj234/ansi2html/ansiToHtml.js";
+
 const HMR_PATH = '/@ie/client';
 const HMR_PROTOCOL = 'hmr';
 
@@ -45,7 +47,7 @@ function showError(err, kind = 'server') {
 	const loc = err.loc?.line ? `:${err.loc.line}${err.loc.column ? ':' + err.loc.column : ''}` : '';
 	const id = String(err.id || '').replace(location.origin, '').replace(/^\/@fs\//, '');
 	where.textContent = id ? `${id}${loc}` : (err.plugin ? `插件 ${err.plugin}` : '');
-	body.textContent = [err.message, err.frame, err.stack].filter(Boolean).join('\n\n');
+	body.innerHTML = [err.message, err.frame, err.stack].filter(Boolean).join('\n\n');
 }
 
 // endregion
@@ -119,7 +121,6 @@ if (!SERVICE_WORKER) {
 				for (const callback of listeners.get(payload.event) || []) callback(payload.data);
 				return;
 			case 'error':
-				// TODO 转换失败应该由服务端下发
 				showError({
 					module: payload.module,
 					...(payload.err || {message: String(payload.err)})

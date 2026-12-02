@@ -169,7 +169,7 @@ function bundleModule(path, code, main) {
 	}
 
 	let out = applyEdits(code, edits);
-	if (path?.endsWith(".cjs")) out = `const module = {exports};`+out+"\n;Object.assign(exports,module.exports)";
+	if (path && /\.cjs(\?|$)/i.test(path)) out = `const module = {exports};`+out+"\n;Object.assign(exports,module.exports)";
 	return `const __moduleId=${quote(path || 'inlineModule')};\n`+metaUsed+out;
 }
 //endregion
@@ -276,8 +276,9 @@ export function createSandbox(
 
 	const [RPC, destroy] = createWorker(async (method, data, transfer) => {
 		if (method === 'load') {
-			const [name, caller, isSystemModule, type] = data;
-			const code = await handlers.load(name, caller, isSystemModule);
+			let [name, caller, isSystemModule, type] = data;
+			let code = await handlers.load(name, caller, isSystemModule);
+			if (Array.isArray(code)) [code, name] = code;
 			return type ? code : bundleModule(name, code);
 		} else if (method === 'exec') {
 			const [mod, func, args] = data;

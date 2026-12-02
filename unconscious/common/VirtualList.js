@@ -1,7 +1,6 @@
-import {debugSymbol} from "../shared.js";
+import {debugSymbol, ONCE_EVENT} from "@roj234/shared";
 
 import "./VirtualList.css";
-import {ONCE_EVENT} from "@roj234/shared";
 
 /**
  * 项目渲染出元素的索引

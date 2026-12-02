@@ -1,4 +1,4 @@
-import {UTF8_TEXT_ENCODER} from "../shared.js";
+import {UTF8_TEXT_ENCODER} from "@roj234/shared";
 
 const HEX_CHARS = '0123456789abcdef';
 const K = new Uint32Array([

@@ -23,6 +23,12 @@ function intellijCompat(s) {
 }
 
 const HTML_VOID = new Set("area,base,br,col,embed,hr,img,input,link,meta,source,track,wbr".split(","));
+const SVG_TAGS = new Set([
+	"svg", "g", "defs", "desc", "title", "symbol", "use", "path", "rect",
+	"circle", "ellipse", "line", "polyline", "polygon", "text", "tspan",
+	"linearGradient", "radialGradient", "stop", "clipPath", "mask", "pattern",
+	"marker", "filter", "image", "switch", "foreignObject"
+]);
 
 function generateStaticHTML(node) {
 	if (t.isJSXText(node)) {
@@ -321,11 +327,6 @@ function createPlugin(_, options) {
 					const NAMESPACE_SHORTHAND = {
 						svg: "http://www.w3.org/2000/svg"
 					};
-					const DEFAULT_NAMESPACE = {
-						svg: "svg",
-						path: "svg",
-						g: "svg"
-					};
 
 					let tagName = tag.name, namespace;
 
@@ -336,7 +337,7 @@ function createPlugin(_, options) {
 					} else {
 						const ns = this.namespaces;
 						if (ns.length) namespace = NAMESPACE_SHORTHAND[ns.at(-1)];
-						namespace = DEFAULT_NAMESPACE[tagName] || namespace;
+						namespace ||= SVG_TAGS.has(tagName) ? 'svg' : '';
 						if (tagName === 'svg') ns.pop();
 
 						if (isFirstCharUpperCase(tagName)) {

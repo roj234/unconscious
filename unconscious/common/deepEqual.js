@@ -1,4 +1,4 @@
-import {isPureObject} from "../shared.js";
+import {isPureObject} from "@roj234/shared";
 
 const SET = '=';
 const DEL = '-';

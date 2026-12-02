@@ -1,7 +1,7 @@
 import {ID_CLASSLIST, ID_EVENTHANDLER, ID_NAMESPACE, ID_STYLELIST} from "./constant.js";
-import {AS_IS, debugSymbol, isPureObject} from "./shared.js";
+import {AS_IS, debugSymbol, isPureObject} from "@roj234/shared";
 
-export * from './shared.js';
+export * from '@roj234/shared';
 
 /**
  * 响应式对象

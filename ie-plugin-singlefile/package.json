@@ -1,0 +1,15 @@
+{
+	"name": "@roj234/ie-plugin-singlefile",
+	"version": "1.0.0",
+	"description": "ie plugin for inlining all JavaScript and CSS resources",
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./index.d.ts",
+			"import": "./index.js"
+		}
+	},
+	"dependencies": {
+		"@roj234/ie": "*"
+	}
+}
