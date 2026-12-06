@@ -86,3 +86,135 @@ export function createMatcher(items/*, exact = true*/) {
 		return false;
 	};
 }
+
+const isWS = c => c === 32 || c === 9;   // ' ' | '\t'
+
+/**
+ * @param {string} value
+ * @return {string}
+ */
+export function cleanJSXText(value) {
+	// 大肥鱼说经过benchmark这个比charCode快……
+	if (value.indexOf("\n") < 0 && value.indexOf("\r") < 0 && value.indexOf("\t") < 0) {
+		return value;
+	}
+
+	const n = value.length;
+
+	const lines = [];
+	let p = 0, lineStart = 0;
+	while (p < n) {
+		const c = value.charCodeAt(p);
+		if (c === 10 || c === 13) {
+			lines.push(value.slice(lineStart, p));
+			if (c === 13 && p + 1 < n && value.charCodeAt(p + 1) === 10) p++;  // \r\n
+			lineStart = p + 1;
+		}
+		p++;
+	}
+	lines.push(value.slice(lineStart, n));
+
+	const L = lines.length;
+	const out = [];
+	for (let i = 0; i < L; i++) {
+		let line = lines[i];
+		if (line.indexOf("\t") >= 0) line = line.split("\t").join(" ");
+
+		const b = line.length;
+		let a = 0;
+		while (a < b && isWS(line.charCodeAt(a))) a++;
+		if (a === b) {
+			if (L === 1) out.push(line); // 单行时保留
+			continue;                    // 多行时丢弃
+		}
+		let e = b;
+		while (e > a && isWS(line.charCodeAt(e - 1))) e--;
+
+		// 首行保留行首空白、末行保留行尾空白
+		const s = i === 0 ? 0 : a;
+		const t = i === L - 1 ? b : e;
+		out.push(s === 0 && t === b ? line : line.slice(s, t));
+	}
+	return out.join(" ");
+}
+
+/**
+ * 将命令行字符串拆分为参数数组，支持转义字符和引号
+ * @param {string} cmd 原始命令行字符串
+ * @returns {string[]} 解析后的参数数组
+ */
+export function tokenize(cmd) {
+	const args = [];
+	let currentToken = "";
+	let inQuotes = null; // 记录当前在哪个引号内: '"', "'", 或 null
+	let escaped = false; // 记录当前字符是否被转义
+	let hasContent = false; // 用于处理空字符串引号 ""
+
+	for (let i = 0; i < cmd.length; i++) {
+		const char = cmd[i];
+
+		// 1. 处理转义状态
+		if (escaped) {
+			switch (char) {
+				case 'b': currentToken += '\b'; break;
+				case 'f': currentToken += '\f'; break;
+				case 'n': currentToken += '\n'; break;
+				case 'r': currentToken += '\r'; break;
+				case 't': currentToken += '\t'; break;
+				default:  currentToken += char; break;
+			}
+			escaped = false;
+			hasContent = true;
+			continue;
+		}
+
+		// 2. 遇到转义符号 \
+		if (inQuotes && char === '\\') {
+			escaped = true;
+			continue;
+		}
+
+		// 3. 处理引号
+		if (char === '"' || char === "'") {
+			if (inQuotes === null) {
+				// 进入引号
+				inQuotes = char;
+				hasContent = true; // 即使是 "" 也标记为有内容，以便推入数组
+			} else if (inQuotes === char) {
+				// 退出相同类型的引号
+				inQuotes = null;
+			} else {
+				// 在双引号里遇到单引号，或者反之，作为普通字符
+				currentToken += char;
+			}
+			continue;
+		}
+
+		// 4. 处理空格（分隔符）
+		if (char === ' ' || char === '\t' || char === '\n' || char === '\r') {
+			if (inQuotes === null) {
+				// 不在引号内，遇到空格说明当前 token 结束
+				if (currentToken.length > 0 || hasContent) {
+					args.push(currentToken);
+					currentToken = "";
+					hasContent = false;
+				}
+			} else {
+				// 在引号内，空格作为普通字符
+				currentToken += char;
+			}
+			continue;
+		}
+
+		// 5. 普通字符
+		currentToken += char;
+		hasContent = true;
+	}
+
+	// 处理最后一个 token
+	if (currentToken.length > 0 || hasContent) {
+		args.push(currentToken);
+	}
+
+	return args;
+}

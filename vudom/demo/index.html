@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+	<meta charset="UTF-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<title>vudom Worker UI Demo</title>
+	<style>
+		body {
+			font-family: system-ui, -apple-system, sans-serif;
+			background: #f8fafc;
+			color: #0f172a;
+			margin: 0;
+			padding: 24px;
+		}
+		.toolbar {
+			max-width: 640px;
+			margin: 0 auto 16px;
+			display: flex;
+			justify-content: space-between;
+			align-items: center;
+		}
+		.app {
+			max-width: 640px;
+			margin: 0 auto;
+			display: flex;
+			flex-direction: column;
+			gap: 16px;
+		}
+		.card {
+			background: #fff;
+			border: 1px solid #e2e8f0;
+			border-radius: 10px;
+			padding: 16px 20px;
+			box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+		}
+		.card h2 {
+			margin: 0 0 12px;
+			font-size: 16px;
+		}
+		.row {
+			display: flex;
+			gap: 8px;
+			align-items: center;
+			flex-wrap: wrap;
+		}
+		input[type="text"] {
+			flex: 1;
+			min-width: 160px;
+			padding: 6px 10px;
+			border: 1px solid #cbd5e1;
+			border-radius: 6px;
+		}
+		button {
+			padding: 6px 12px;
+			border: 1px solid #cbd5e1;
+			border-radius: 6px;
+			background: #fff;
+			cursor: pointer;
+		}
+		button:hover { background: #f1f5f9; }
+		.badge {
+			display: inline-block;
+			padding: 2px 8px;
+			border-radius: 999px;
+			font-size: 12px;
+			margin-left: 6px;
+		}
+		.badge.even { background: #dcfce7; color: #166534; }
+		.badge.odd { background: #fef3c7; color: #92400e; }
+		ul { list-style: none; padding: 0; margin: 12px 0 0; }
+		.todo-item {
+			display: flex;
+			justify-content: space-between;
+			align-items: center;
+			padding: 6px 0;
+			border-bottom: 1px solid #f1f5f9;
+		}
+		.hint { font-size: 12px; color: #64748b; min-height: 16px; margin: 6px 0 0; }
+		canvas { border-radius: 6px; display: block; }
+	</style>
+</head>
+<body>
+	<div class="toolbar">
+		<strong>vudom Worker UI Demo</strong>
+		<button id="toggle-btn">卸载 / 重新挂载 Slot</button>
+	</div>
+	<div id="app-slot"></div>
+
+	<script type="module" src="page.js"></script>
+</body>
+</html>

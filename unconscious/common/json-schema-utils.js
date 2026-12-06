@@ -1,4 +1,4 @@
-import {deepEqual} from "./deepEqual.js";
+import {deepEqual} from "@roj234/shared/objects";
 import {isPureObject} from "@roj234/shared";
 
 // llama.cpp的value替换为 type: SCHEMA_VALUES

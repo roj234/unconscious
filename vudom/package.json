@@ -1,0 +1,21 @@
+{
+  "name": "@roj234/vudom",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "V已经被别人用了，U又容易被认为是micro，所以 Lightweight reactive UI framework rendering between WebWorker and main thread",
+  "exports": {
+    ".": {
+      "types": "./server.d.ts",
+      "import": "./server.js",
+      "default": "./server.js"
+    },
+    "./client": {
+      "types": "./client.d.ts",
+      "import": "./client.js"
+    }
+  },
+  "dependencies": {
+    "@roj234/shared": "^1.4.0",
+    "unconscious": "^2.0.0"
+  }
+}

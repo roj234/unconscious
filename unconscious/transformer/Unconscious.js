@@ -7,7 +7,7 @@ import {generate as babelGenerate} from '@babel/generator';
 import babelModuleImports from "@babel/helper-module-imports";
 import babelAnnotateAsPure from "@babel/helper-annotate-as-pure";
 import {ID_CLASSLIST, ID_EVENTHANDLER, ID_NAMESPACE, ID_STYLELIST} from "../constant.js";
-import {escapeHtmlAttr, escapeHtmlText} from "@roj234/shared/strings";
+import {cleanJSXText, escapeHtmlAttr, escapeHtmlText} from "@roj234/shared/strings";
 
 const getContext = (pass, name) => pass.get('unconscious/babel-jsx/'+name);
 const setContext = (pass, name, v) => pass.set('unconscious/babel-jsx/'+name, v);
@@ -32,7 +32,7 @@ const SVG_TAGS = new Set([
 
 function generateStaticHTML(node) {
 	if (t.isJSXText(node)) {
-		return escapeHtmlText(node.value.trim().replaceAll(/^\s+/gm, "").replaceAll(/\s+$/gm, ""));
+		return escapeHtmlText(cleanJSXText(node.value));
 	}
 	if (t.isJSXElement(node)) {
 		let tagName = node.openingElement.name.name;
@@ -325,7 +325,8 @@ function createPlugin(_, options) {
 
 					const tag = node.node.name;
 					const NAMESPACE_SHORTHAND = {
-						svg: "http://www.w3.org/2000/svg"
+						svg: "1",
+						math: "2"
 					};
 
 					let tagName = tag.name, namespace;
@@ -336,7 +337,7 @@ function createPlugin(_, options) {
 						tagName = tagName.name;
 					} else {
 						const ns = this.namespaces;
-						if (ns.length) namespace = NAMESPACE_SHORTHAND[ns.at(-1)];
+						if (ns.length) namespace = ns.at(-1);
 						namespace ||= SVG_TAGS.has(tagName) ? 'svg' : '';
 						if (tagName === 'svg') ns.pop();
 
@@ -348,9 +349,11 @@ function createPlugin(_, options) {
 					}
 
 					if (namespace) {
+						const v = NAMESPACE_SHORTHAND[namespace];
+						if (null == v) throw path.buildCodeFrameError('不支持的namespace声明 '+namespace);
 						node.pushContainer("attributes", t.jsxAttribute(
 							t.jsxIdentifier(ID_NAMESPACE),
-							t.stringLiteral(NAMESPACE_SHORTHAND[namespace] || namespace)
+							t.stringLiteral(v)
 						));
 					}
 
@@ -860,11 +863,11 @@ function accumulateAttribute(pass, array, attribute, ctx) {
 	if (value) {
 		if (t.isJSXExpressionContainer(value)) {
 			value = value.expression;
-		} else {
+		}/* else {
 			// stringLiteral
 			value.value = value.value.replace(/\r\n\s+/g, " ");
 			delete value.extra?.raw;
-		}
+		}*/
 	} else {
 		value = TRUE;
 	}

@@ -39,6 +39,12 @@ const HOT_RELOAD_ID = '__HMR\u2333';
 //region DOM核心 (由Babel导入)
 const LAZY_DISPOSE_FALLBACK = /* #__PURE__ */ new Error();
 
+const NS = [
+	"http://www.w3.org/1999/xhtml",
+	"http://www.w3.org/2000/svg",
+	"http://www.w3.org/1998/Math/MathML"
+];
+
 //region DOM
 /**
  * 创建 DOM 元素
@@ -49,14 +55,15 @@ const LAZY_DISPOSE_FALLBACK = /* #__PURE__ */ new Error();
  */
 export const createElement = (type, props, ...children) => {
 	// 创建元素
-	const element = document.createElementNS(props?.[ID_NAMESPACE] || "http://www.w3.org/1999/xhtml", type);
+	const element = document.createElementNS(NS[props?.[ID_NAMESPACE] ?? 0], type);
 
 	// 设置属性
 	if (props) {
 		let weakSelf;
-		for (let [key, value] of Object.entries(props)) {
+		for (let key in props) {
 			if (key === ID_NAMESPACE) continue;
 
+			const value = props[key];
 			if (isReactive(value)) {
 				if (import.meta.env.DEV && key.startsWith("on")) {
 					throw new Error("事件监听不能响应式！");
@@ -391,15 +398,11 @@ const deepProxyCache = /* #__PURE__ */ new WeakMap();
  */
 export let dependCapture;
 
-export const __createState = (value) => {
-	return {
-		value,
-		[$LISTENERS]: new Map
-	}
-}
-export const __capture = (state) => {
-	dependCapture && dependCapture.add(state);
-}
+export const __createState = (value) => ({
+	value,
+	[$LISTENERS]: new Map
+});
+export const __capture = (state) => dependCapture?.add(state);
 
 /**
  *
@@ -1701,7 +1704,6 @@ const initStores = () => {
  */
 export function $store(key, initializer, options = {}) {
 	let {
-		deep = true,
 		persist = false,
 		ser = JSON.stringify,
 		deser = JSON.parse,
@@ -1738,7 +1740,7 @@ export function $store(key, initializer, options = {}) {
 		[STORE_SER]: ser,
 		[STORE_DESER]: deser
 	};
-	const reactive = new Proxy(state, deep ? DeepShallowProxy : ShallowProxy);
+	const reactive = new Proxy(state, ShallowProxy);
 
 	// 持久化监听
 	if (persist) {

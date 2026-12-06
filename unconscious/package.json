@@ -1,6 +1,6 @@
 {
 	"name": "unconscious",
-	"version": "2.1.0",
+	"version": "2.1.1",
 	"description": "Unconscious Web Framework",
 	"type": "module",
 	"author": "Roj234",
@@ -29,7 +29,7 @@
 		"@babel/template": "^7.27.1",
 		"@babel/traverse": "^7.27.1",
 		"@babel/types": "^7.27.1",
-		"@roj234/shared": "^1.0.0",
+		"@roj234/shared": "^1.4.0",
 		"@roj234/ie": "^0.1.0"
 	}
 }

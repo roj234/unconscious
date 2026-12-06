@@ -2,8 +2,6 @@
  *  Author: Roj234 @ 2020 - 2024/7/15, All rights reserved
  */
 
-export {immutableObjectMap} from "@roj234/shared/objects";
-
 //元素选择器
 /**
  *

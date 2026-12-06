@@ -3,6 +3,12 @@ import {isPureObject} from "@roj234/shared";
 
 export * from '@roj234/shared';
 
+const NS = [
+	"http://www.w3.org/1999/xhtml",
+	"http://www.w3.org/2000/svg",
+	"http://www.w3.org/1998/Math/MathML"
+];
+
 /**
  * 创建 DOM 元素
  * @param {string} type - 元素标签类型
@@ -12,13 +18,13 @@ export * from '@roj234/shared';
  */
 export const createElement = (type, props, ...children) => {
 	// 创建元素
-	const element = document.createElementNS(props?.[ID_NAMESPACE] || "http://www.w3.org/1999/xhtml", type);
+	const element = document.createElementNS(NS[props?.[ID_NAMESPACE] ?? 0], type);
 
 	// 设置属性
 	if (props) {
-		for (const [key, value] of Object.entries(props)) {
+		for (const key in props) {
 			if (key === ID_NAMESPACE) continue;
-			setAttribute(element, key, value);
+			setAttribute(element, key, props[key]);
 		}
 	}
 

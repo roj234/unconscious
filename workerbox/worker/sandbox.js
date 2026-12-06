@@ -262,8 +262,10 @@ const call = async ([path, func, args = []]) => {
 
 const systemFunctions = {init, call, load, eval: _eval, reset, setSecrets};
 
-self.onmessage = async (e) => {
+addEventListener('message', async (e) => {
 	const data = e.data;
+	if (data._) return;
+
 	const id = data.id;
 	const method = data.method;
 	if (method) {
@@ -287,7 +289,7 @@ self.onmessage = async (e) => {
 			}
 		}
 	}
-};
+});
 
 const resolvePath = (name, path) => {
 	if (name[0] === '/') {

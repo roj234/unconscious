@@ -1,5 +1,5 @@
 import {INDEX, VirtualList} from "./VirtualList.js";
-import {deepEqual} from "./deepEqual.js";
+import {deepEqual} from "@roj234/shared/objects";
 import {ONCE_EVENT} from "unconscious";
 
 /**
