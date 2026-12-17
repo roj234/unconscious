@@ -8,7 +8,6 @@ import {unescape} from './syntax.js';
  * @typedef {object} Leaf
  * @property {number} type
  * @property {import('./inline.js').Inline} [inline]
- * @property {number} [lineStart]
  * @property {Array<'' | 'left' | 'center' | 'right'>} [align]
  * @property {string[]} [blanks]
  * @property {string} [marker]
@@ -27,14 +26,13 @@ import {unescape} from './syntax.js';
  * @property {boolean} [started]
  * @property {{write: (text: string) => void, flush?: () => void}} [sink]
  * @property {string} raw
- * @property {number} [heading]
  */
 
 /**
- * One open list, used to compute indentation of the next item.
- * @typedef {object} ListFrame
+ * @typedef {object} Container
  * @property {number} type
- * @property {string} delimiter
+ * @property {string} [delimiter] List marker.
+ * @property {string} [name] HTML tag.
  * @property {number} indent
  */
 
@@ -82,18 +80,21 @@ function unindent(s, count) {
 
 /**
  * @param {string} line
- * @param {number} [limit]
- * @returns {{depth: number, line: string}}
+ * @param {number} [limit=Infinity]
+ * @param {number} [openDepth=0]
+ * @returns {{depth: number, line: string, quoteIndent: number}}
  */
-function quotation(line, limit = Infinity) {
+function quotation(line, limit, openDepth) {
+	let quoteIndent = 0;
 	let depth = 0;
 	while (depth < limit) {
 		const match = /^ {0,3}>[ \t]?/.exec(line);
 		if (!match) break;
+		if (depth === openDepth) quoteIndent = match[0].indexOf('>');
 		depth++;
 		line = line.slice(match[0].length);
 	}
-	return { depth, line };
+	return { depth, line, quoteIndent };
 }
 
 /**
@@ -111,8 +112,8 @@ class MarkdownParser {
 	#line = { start: 0, raw: '' };
 	/** @type {number} */
 	#quotes = 0;
-	/** @type {ListFrame[]} */
-	#lists = [];
+	/** @type {Container[]} */
+	#blocks = [];
 	/** @type {Leaf | undefined} */
 	#leaf;
 
@@ -124,7 +125,14 @@ class MarkdownParser {
 	constructor(renderer, options = {}) {
 		this.#renderer = renderer;
 		const tags = options.allowedTags;
-		this.#options = { ...options, allowedTags: Array.isArray(tags) ? T.createTrieTree(tags) : tags };
+		this.#options = {
+			...options,
+			allowedTags: Array.isArray(tags) ? T.createTrieTree(tags) : tags,
+			blockTags: options.blockTags ?? T.BLOCK_TAGS,
+			noParagraphTags: options.noParagraphTags ?? T.NO_PARAGRAPH_TAGS,
+			voidTags: options.voidTags ?? T.VOID_TAGS,
+			rawText: options.rawText ?? T.RAW_TEXT_TAGS
+		};
 	}
 
 	/**
@@ -153,7 +161,7 @@ class MarkdownParser {
 			line.start = this.#cursor + start;
 			line.started = false;
 			line.raw = '';
-			line.sink = line.heading = undefined;
+			line.sink = undefined;
 		}
 		// Only an undecided prefix or a speculative table row needs replay.
 		let sent = start;
@@ -181,9 +189,10 @@ class MarkdownParser {
 	 * @returns {boolean}
 	 */
 	#ready(c, previous) {
+		if (c === '<' && this.#options.allowedTags) return false;
 		// An established table does not need to wait for a non-numeric
 		// character to distinguish a row from an ordered list or a rule.
-		if (this.#leaf?.type === T.TABLE && !this.#lists.length && !this.#quotes) {
+		if (this.#leaf?.type === T.TABLE && !this.#blocks.length) {
 			return !/[ \t>]/.test(c);
 		}
 		if (prefix.test(c)) return false;
@@ -197,8 +206,7 @@ class MarkdownParser {
 		if (!this.#line) return;
 		if (this.#line.start < this.#cursor) this.#finishLine('');
 		this.#closeLeaf();
-		this.#closeLists(0);
-		this.#setQuotes(0);
+		this.#popTo(0);
 		this.#line = undefined;
 	}
 
@@ -227,10 +235,12 @@ class MarkdownParser {
 				this.#begin(line.raw + tail, true);
 			}
 		}
-		if (line.heading) {
-			line.sink.end();
-			this.#renderer.commitToken(line.heading);
+		while (line.sink instanceof Inline && line.sink.closing != null) {
+			const rest = line.sink.source.slice(line.sink.closing);
+			line.sink = undefined;
+			this.#begin(rest, true);
 		}
+		if (this.#leaf?.type >= T.HEADING_1 && this.#leaf.type <= T.HEADING_6) this.#closeLeaf();
 		if (this.#options.stream) this.#leaf?.inline?.flush();
 	}
 
@@ -240,26 +250,21 @@ class MarkdownParser {
 	 * @returns {void}
 	 */
 	#begin(raw, complete) {
-		const leaf = this.#leaf;
-		if (leaf?.inline && raw && !prefix.test(raw[0]) && !this.#quotes) {
-			this.#continue(raw);
-			return;
+		const inline = this.#leaf?.inline;
+		const tag = inline?.container;
+		if (tag && tag.start === inline.lineStart && !inline.source.slice(tag.start + tag.width).trim()) {
+			this.#closeLeaf(true);
 		}
+		const leaf = this.#leaf;
+		if (leaf?.inline && raw && !prefix.test(raw[0]) && !this.#quotes && !raw.startsWith('</')) return this.#inline(raw);
 		const inFence = leaf?.type === T.CODE_FENCE;
-		const { depth, line } = quotation(raw, inFence ? this.#quotes : Infinity);
+		const { depth, line, quoteIndent } = quotation(raw, inFence || leaf?.inline?.multiline ? this.#quotes : Infinity, this.#quotes);
 		const { width, text } = indentOf(line);
-		const item = this.#lists.at(-1);
-		const base = item?.indent ?? 0;
+		const base = this.#blocks.at(-1)?.indent ?? 0;
 		const same = depth === this.#quotes;
 
-		if (inFence && same && (!text || width >= base)) {
-			this.#fenceLine(leaf, unindent(line, base));
-			return;
-		}
-		if (leaf?.inline?.multiline && same) {
-			this.#continue(line);
-			return;
-		}
+		if (inFence && same && (!text || width >= base)) return this.#fenceLine(leaf, unindent(line, base));
+		if (leaf?.inline?.multiline && same) return this.#inline(line);
 		if (leaf?.type === T.CODE_BLOCK && same) {
 			if (!text) { leaf.blanks.push(unindent(line, base + 4)); return; }
 			if (width >= base + 4) {
@@ -269,43 +274,62 @@ class MarkdownParser {
 				return;
 			}
 		}
+		// A closer also ends a list or table, but never interrupts literal content above.
+		if (text.startsWith('</') && this.#blocks.length && this.#options.allowedTags) {
+			if (!complete) return;
+			const close = /^<\/([\w:-]+)\s*>\s*/.exec(text);
+			const name = close?.[1].toLowerCase();
+			const index = name ? this.#blocks.findLastIndex(f => f.name === name) : -1;
+			if (index >= 0 && !leaf?.inline?.hasElement(name)) {
+				this.#closeLeaf();
+				this.#popTo(index);
+				if (text.length > close[0].length) this.#begin(text.slice(close[0].length), true);
+				return;
+			}
+		}
 		if (leaf?.type === T.TABLE) {
+			if (!complete && !same) return;
 			if (same && text && width >= base) {
 				this.#start(new TableRow(this.#renderer, this.#options, leaf.align), text);
 				return;
 			}
 			this.#closeLeaf();
 		}
-		if (!text) {
-			this.#closeLeaf();
-			this.#setQuotes(depth);
-			return;
-		}
 		if (complete && same && leaf?.type === T.PARAGRAPH && this.#tryTable(text)) return;
 
-		const code = width >= base + 4 && this.#options.indentedCodeBlocks && !leaf?.inline;
+		const indented = this.#options.indentedCodeBlocks && width >= base + 4;
+		const code = indented && (!leaf?.inline || tag);
 		const marker = !code && fence.exec(text);
 		const title = !code && heading.exec(text);
 		const hr = !code && rule.test(text);
 		let list = !code && !hr && listMarker.exec(text);
-		if (list && leaf?.type === T.PARAGRAPH && (list[0] === text || list[2] && +list[2] !== 1)) list = null;
+		if (list && !tag && leaf?.type === T.PARAGRAPH && (list[0] === text || list[2] && +list[2] !== 1)) list = null;
 		const isFence = marker && !(marker[1][0] === '`' && marker[2].includes('`'));
 		// A backtick later in the info string can invalidate an opening fence.
 		if (!complete && (isFence || (list && fence.test(text.slice(list[0].length))))) return;
-		const indented = this.#options.indentedCodeBlocks && width >= base + 4;
-		if (depth <= this.#quotes && leaf?.inline && (indented || (!isFence && !title && !hr && !list))) {
-			this.#continue(text);
-			return;
+		if (text && !code && depth <= this.#quotes && leaf?.inline && (indented || (!isFence && !title && !hr && !list))) {
+			return this.#inline(text);
 		}
 
-		this.#closeLeaf();
-		this.#setQuotes(depth);
-		if (list) {
-			this.#listItem(width, text, list);
-			return;
+		this.#closeLeaf(true);
+		if (!same) {
+			while (this.#quotes > depth) this.#popTo(this.#blocks.length - 1);
+			// A new quote can be a child of an indented list item.
+			while (this.#quotes < depth && this.#blocks.at(-1)?.delimiter && quoteIndent < this.#blocks.at(-1).indent) {
+				this.#popTo(this.#blocks.length - 1);
+			}
+			while (this.#quotes < depth) {
+				this.#renderer.beginToken(T.BLOCKQUOTE);
+				this.#blocks.push({ type: T.BLOCKQUOTE, indent: 0 });
+				this.#quotes++;
+			}
 		}
-		while (this.#lists.length && width < this.#lists.at(-1).indent) this.#closeLists(this.#lists.length - 1);
-		const indent = this.#lists.at(-1)?.indent ?? 0;
+		if (!text) return;
+		let level = this.#blocks.length;
+		while (level && width < this.#blocks[level-1].indent) level--;
+		if (list) return this.#listItem(level, width, text, list);
+		this.#popTo(level);
+		const indent = this.#blocks.at(-1)?.indent ?? 0;
 		if (code) {
 			this.#renderer.beginToken(T.CODE_BLOCK);
 			this.#leaf = { type: T.CODE_BLOCK, blanks: [], lines: 0 };
@@ -313,37 +337,30 @@ class MarkdownParser {
 		} else if (isFence) {
 			this.#openFence(marker, width - indent);
 		} else if (title) {
-			const type = T.HEADING_1 + title[1].length - 1;
-			this.#renderer.beginToken(type);
-			this.#line.heading = type;
-			this.#start(new Inline(this.#renderer, this.#options, type), text.slice(title[0].length));
+			this.#inline(text.slice(title[0].length), T.HEADING_1 + title[1].length - 1);
 		} else if (hr) {
 			this.#renderer.beginToken(T.RULE);
 			this.#renderer.commitToken(T.RULE);
 		} else {
-			this.#renderer.beginToken(T.PARAGRAPH);
-			this.#inline(T.PARAGRAPH, text);
+			this.#inline(text, T.PARAGRAPH);
 		}
 	}
 
 	/**
-	 * @param {number} type
 	 * @param {string} text
-	 * @returns {void}
+	 * @param {number} [type] Omit to continue the open paragraph or item.
 	 */
-	#inline(type, text) {
-		const inline = new Inline(this.#renderer, this.#options, type);
-		this.#leaf = { type, inline, lineStart: 0 };
-		this.#start(inline, text);
-	}
-
-	/**
-	 * @param {string} text
-	 * @returns {void}
-	 */
-	#continue(text) {
-		this.#leaf.inline.write('\n');
-		this.#leaf.lineStart = this.#leaf.inline.source.length;
+	#inline(text, type) {
+		if (type) {
+			if (type !== T.LIST_ITEM) this.#renderer.beginToken(type);
+			const inline = new Inline(this.#renderer, this.#options, type);
+			inline.blocks = this.#blocks;
+			this.#leaf = { type, inline };
+		} else {
+			const { inline } = this.#leaf;
+			inline.write('\n');
+			inline.lineStart = inline.source.length;
+		}
 		this.#start(this.#leaf.inline, text);
 	}
 
@@ -352,23 +369,15 @@ class MarkdownParser {
 	 * @returns {boolean}
 	 */
 	#tryTable(text) {
-		const { inline, lineStart } = this.#leaf;
+		const inline = this.#leaf.inline;
 		const align = alignment(text);
 		if (!align) return false;
+		const { lineStart, container } = inline;
 		const header = inline.source.slice(lineStart);
 		if (!header.includes('|')) return false;
-		inline.end();
+		if (!container || container.start >= lineStart) inline.end();
 		if (headerWidth(inline, lineStart) !== align.length) return false;
-		this.#renderer.discardToken(T.PARAGRAPH);
-		// A model may omit the blank line before a table. Only the still-open
-		// paragraph is replaceable; earlier blocks are never revisited.
-		if (lineStart) {
-			this.#renderer.beginToken(T.PARAGRAPH);
-			const before = new Inline(this.#renderer, this.#options, T.PARAGRAPH);
-			before.write(inline.source.slice(0, lineStart - 1));
-			before.end();
-			this.#renderer.commitToken(T.PARAGRAPH);
-		}
+		this.#splitParagraph(inline, lineStart);
 		this.#renderer.beginToken(T.TABLE);
 		this.#leaf = { type: T.TABLE, align };
 		const row = new TableRow(this.#renderer, this.#options, align);
@@ -377,70 +386,69 @@ class MarkdownParser {
 		return true;
 	}
 
-	/**
-	 * @returns {void}
-	 */
-	#closeLeaf() {
-		const leaf = this.#leaf;
-		if (!leaf) return;
-		leaf.inline?.end();
-		this.#flushCode();
-		if (leaf.lines === 1 && leaf.empty) this.#renderer.attr('empty-line', '');
-		// List items own their inline text directly, and can still receive
-		// child blocks after that text has finished.
-		if (leaf.type !== T.LIST_ITEM) this.#renderer.commitToken(leaf.type);
-		this.#leaf = undefined;
+	// Replay only the unfinished paragraph before the new block.
+	#splitParagraph(inline, start) {
+		inline.end();
+		this.#renderer.discardToken(T.PARAGRAPH);
+		if (start) {
+			this.#inline(inline.source.slice(0, start).replace(/\n$/, ''), T.PARAGRAPH);
+			this.#closeLeaf(true);
+			this.#line.sink = undefined;
+		}
 	}
 
-	/**
-	 * @param {number} depth
-	 * @returns {void}
-	 */
-	#setQuotes(depth) {
-		if (this.#quotes === depth) return;
-		this.#closeLists(0);
-		while (this.#quotes > depth) {
-			this.#renderer.commitToken(T.BLOCKQUOTE);
-			this.#quotes--;
+	/** @param {boolean} [interrupt] Keep HTML ancestors across a block break. */
+	#closeLeaf(interrupt = false) {
+		const leaf = this.#leaf;
+		if (!leaf) return;
+		const { inline } = leaf;
+		const frames = inline?.end(interrupt && !!inline.container);
+		const unwrap = leaf.type === T.PARAGRAPH &&
+			(frames?.length || inline.hasBlockTag || this.#options.noParagraphTags.has(this.#blocks.at(-1)?.name));
+		if (unwrap) this.#renderer.discardToken(T.PARAGRAPH, frames?.length ?? 0);
+		for (const { type, name } of frames ?? []) {
+			this.#blocks.push({ type, name, indent: this.#blocks.at(-1)?.indent ?? 0 });
 		}
-		while (this.#quotes < depth) {
-			this.#renderer.beginToken(T.BLOCKQUOTE);
-			this.#quotes++;
-		}
+		this.#flushCode();
+		if (leaf.lines === 1 && leaf.empty) this.#renderer.attr('empty-line', '');
+		// A list item or promoted HTML element stays open for its child blocks.
+		if (!unwrap && !frames?.length && leaf.type !== T.LIST_ITEM) this.#renderer.commitToken(leaf.type);
+		this.#leaf = undefined;
 	}
 
 	/**
 	 * @param {number} keep
 	 * @returns {void}
 	 */
-	#closeLists(keep) {
-		while (this.#lists.length > keep) {
-			this.#renderer.commitToken(T.LIST_ITEM);
-			this.#renderer.commitToken(this.#lists.pop().type);
+	#popTo(keep) {
+		while (this.#blocks.length > keep) {
+			const { type, delimiter } = this.#blocks.pop();
+			if (delimiter) this.#renderer.commitToken(T.LIST_ITEM);
+			if (type === T.BLOCKQUOTE) this.#quotes--;
+			this.#renderer.commitToken(type);
 		}
 	}
 
 	/**
+	 * @param {number} level
 	 * @param {number} width
 	 * @param {string} text
 	 * @param {RegExpExecArray} match
 	 * @returns {void}
 	 */
-	#listItem(width, text, match) {
+	#listItem(level, width, text, match) {
 		const [, marker, number] = match;
 		const type = number ? T.LIST_ORDERED : T.LIST_UNORDERED;
 		const delimiter = marker.at(-1);
-		let level = this.#lists.length;
-		while (level && width < this.#lists[level-1].indent) level--;
-		const same = this.#lists[level]?.delimiter === delimiter;
-		this.#closeLists(level + Number(same));
+		const same = this.#blocks[level]?.delimiter === delimiter;
+		this.#popTo(level + Number(same));
 		if (same) this.#renderer.commitToken(T.LIST_ITEM);
 		else {
 			this.#renderer.beginToken(type);
 			if (number && +number !== 1) this.#renderer.attr(T.START, String(+number));
-			this.#lists.push({ type, delimiter });
+			this.#blocks.push({ type, delimiter });
 		}
-		this.#lists[level].indent = width + Math.max(match[0].length, marker.length + 1);
+		this.#blocks[level].indent = width + Math.max(match[0].length, marker.length + 1);
 		this.#renderer.beginToken(T.LIST_ITEM);
 		let content = text.slice(match[0].length);
 		const task = /^\[([ xX])\](?=\s|$)/.exec(content);
@@ -452,7 +460,7 @@ class MarkdownParser {
 		}
 		const block = fence.exec(content);
 		if (block) this.#openFence(block, 0);
-		else this.#inline(T.LIST_ITEM, content);
+		else this.#inline(content, T.LIST_ITEM);
 	}
 
 	/**

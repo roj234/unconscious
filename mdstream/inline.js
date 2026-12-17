@@ -18,9 +18,10 @@ import {destination, flanking, punctuation, readTag} from './syntax.js';
  * @property {boolean} [closingDollar]
  * @property {boolean} [afterLabel] Link label closed, waiting for '('.
  * @property {number} [url] Offset where a link destination starts.
- * @property {number} [depth] Parenthesis depth inside a destination.
+ * @property {number} [depth] Literal bracket depth in a label, then parenthesis depth in a destination.
  * @property {boolean} [escape]
  * @property {string} [quote]
+ * @property {boolean} [hasBlockTag]
  */
 
 /**
@@ -35,8 +36,7 @@ import {destination, flanking, punctuation, readTag} from './syntax.js';
  * @property {boolean} [escape]
  */
 
-/** @type {Set<string>} */
-const rawTags = new Set(['style', 'script', 'textarea']);
+
 /**
  * @param {string | undefined} c
  * @returns {boolean}
@@ -95,6 +95,13 @@ export class Inline {
 	#literalUntil = 0;
 	/** @type {number[]} */
 	#pipes = [];
+	lineStart = 0;
+	/** @type {number | undefined} Offset of a closing tag owned by the block parser. */
+	closing;
+	/** @type {{name?: string}[] | undefined} */
+	blocks;
+	// Propagate only committed descendants; rollback drops the frame's flag.
+	hasBlockTag = false;
 
 	/**
 	 * @param {Renderer} renderer
@@ -114,8 +121,14 @@ export class Inline {
 	 * @returns {boolean}
 	 */
 	get multiline() {
-		return this.#stack.some(f => f.type === T.EQUATION_BLOCK || f.type === T.HTML_ELEMENT);
+		return this.#stack.some(f => f.type === T.EQUATION_BLOCK || f.raw);
 	}
+	get container() {
+		const first = this.#stack[0];
+		if (first?.name && !this.multiline && this.blocks?.length + this.#stack.length <= MAX_NESTING) return first;
+	}
+	get #htmlPath() { return this.#stack.every(f => f.name && !f.raw); }
+	hasElement(name) { return this.#stack.some(f => f.name === name); }
 
 	/**
 	 * @returns {number[]}
@@ -142,20 +155,21 @@ export class Inline {
 	 */
 	flush() {
 		if (!this.#text) return;
+		this.#boundary(false);
 		this.#renderer.append(this.#text, this.#top?.type ?? this.#parent);
 		this.#text = '';
 	}
 
 	/**
-	 * @returns {void}
+	 * @param {boolean} [keepHtml]
 	 */
-	end() {
-		for (;;) {
+	end(keepHtml = false) {
+		while (this.closing == null) {
 			this.#parse();
 			if (this.#pending) this.#resolve('', this.#source.length);
 			if (this.#cursor < this.#source.length) continue;
 			const top = this.#top;
-			if (!top) break;
+			if (!top || keepHtml && this.#htmlPath) break;
 			if (top.type === T.RAW_URL) this.#endUrl(this.#cursor);
 			else if (top.type === T.HTML_ELEMENT && !this.#pipe) this.#close();
 			else if (top.closingDollar) this.#close();
@@ -163,6 +177,7 @@ export class Inline {
 		}
 		this.#spaces = '';
 		this.flush();
+		return this.#stack;
 	}
 
 	/**
@@ -171,7 +186,7 @@ export class Inline {
 	 * @returns {void}
 	 */
 	#parse(chunk, start = this.#source.length) {
-		while (this.#cursor < this.#source.length) {
+		while (this.closing == null && this.#cursor < this.#source.length) {
 			const i = this.#cursor;
 			if (i >= start && !this.#pending && !this.#stack.length && i + 4 < this.#source.length) {
 				plain.lastIndex = i - start;
@@ -203,6 +218,7 @@ export class Inline {
 	 */
 	#open(type, start, width, state, marker) {
 		this.flush();
+		this.#boundary(type === T.HTML_ELEMENT && this.#options.blockTags.has(marker));
 		this.#renderer.beginToken(type, marker);
 		this.#stack.push({ type, start, width, ...state });
 	}
@@ -212,7 +228,11 @@ export class Inline {
 	 */
 	#close() {
 		this.flush();
-		this.#renderer.commitToken(this.#stack.pop().type);
+		const frame = this.#stack.pop();
+		const block = this.#options.blockTags.has(frame.name);
+		if (block || frame.hasBlockTag) (this.#top ?? this).hasBlockTag = true;
+		this.#boundary(block);
+		this.#renderer.commitToken(frame.type);
 	}
 
 	/**
@@ -241,6 +261,11 @@ export class Inline {
 	 * @returns {string}
 	 */
 	#literal(start, end) {
+		// A failed nested label still owns its matching ']' on every replay.
+		const parent = this.#top;
+		if (parent && isLink(parent.type) && (this.#source.char(start) === '[' || this.#source.slice(start, end) === '![')) {
+			parent.depth = (parent.depth ?? 0) + 1;
+		}
 		// An unmatched LaTeX opener is an ordinary Markdown escape.
 		return this.#source.slice(start + Number(this.#source.char(start) === '\\'), end);
 	}
@@ -306,7 +331,7 @@ export class Inline {
 			this.#pending = { kind: '#', start: i };
 			return;
 		}
-		if (c === '|' && !this.#stack.length) {
+		if (c === '|' && (!top || top.start < this.lineStart && this.#htmlPath)) {
 			this.#pipes.push(i);
 			if (this.#pipe) {
 				this.#spaces = '';
@@ -366,6 +391,19 @@ export class Inline {
 		this.#text += c;
 	}
 
+	#softBreak = false;
+	#afterBlock = false;
+
+	// Wait for the next resolved token: a tag can span multiple writes.
+	#boundary(block) {
+		if (this.#softBreak && !block) {
+			this.#renderer.beginToken(T.LINE_BREAK);
+			this.#renderer.commitToken(T.LINE_BREAK);
+		}
+		this.#softBreak = false;
+		this.#afterBlock = block;
+	}
+
 	/**
 	 * @param {boolean} hard
 	 * @returns {void}
@@ -374,8 +412,8 @@ export class Inline {
 		this.#spaces = '';
 		if (hard || this.#options.preserveLineBreaks) {
 			this.flush();
-			this.#renderer.beginToken(T.LINE_BREAK);
-			this.#renderer.commitToken(T.LINE_BREAK);
+			this.#softBreak = hard || !this.#afterBlock;
+			if (hard) this.#boundary(false);
 		} else this.#text += ' ';
 		this.#atStart = true;
 	}
@@ -578,6 +616,7 @@ export class Inline {
 		}
 		if (!frame.url) {
 			if (c !== ']') return false;
+			if (frame.depth) { frame.depth--; return false; }
 			this.#text += this.#spaces;
 			this.#spaces = '';
 			frame.afterLabel = true;
@@ -623,16 +662,21 @@ export class Inline {
 		const top = this.#top;
 		if (c === '>' && !p.quote) {
 			const source = this.#source.slice(p.start, i+1);
-			const tag = readTag(source, this.#options.allowedTags);
+			const tag = readTag(source, this.#options.allowedTags, this.#options.voidTags);
 			if (tag?.close) {
 				const index = this.#stack.findLastIndex(f => f.name === tag.name);
 				if (index >= 0 && (!top.raw || top.name === tag.name)) {
 					while (this.#stack.length > index) this.#close();
 					return true;
 				}
+				if (!top?.raw && this.blocks?.some(f => f.name === tag.name)) {
+					while (this.#stack.length) this.#close();
+					this.closing = p.start;
+					return true;
+				}
 			} else if (tag && !top?.raw) {
 				const { name } = tag;
-				const raw = rawTags.has(name) || this.#options.rawText?.has(name);
+				const raw = this.#options.rawText.has(name);
 				this.#open(T.HTML_ELEMENT, p.start, source.length, { name, raw }, name);
 				for (const [key, value] of tag.attrs) this.#renderer.attr(key, value);
 				if (tag.empty) this.#close();

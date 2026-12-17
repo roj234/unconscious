@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createMarkdownParser, EQUATION_INLINE, HREF, HTML_ELEMENT, LINK,} from '@roj234/mdstream';
+import {createMarkdownParser, EQUATION_INLINE, HREF, HTML_ELEMENT, LINK, PARAGRAPH} from '@roj234/mdstream';
 import {createHtmlRenderer, renderHtml} from '../html.js';
 
 function parse(options, feed) {
@@ -178,6 +178,41 @@ check('列表项直接以代码围栏开头', '- ```js\n  abc\n  ```\n- 下一�
 check('引用中的嵌套代码围栏保留里层语言', '> ```md\n> ```js\n> x\n> ```\n> ```',
 	'<blockquote>\n<pre><code class="language-md">```js\nx\n```\n</code></pre>\n</blockquote>\n',
 	{ allowNestedBacktickFences: true });
+const span = { allowedTags: ['span'] };
+check('跨块 HTML 保留同行前文，不强制分段', '前**文**<span>甲\n\n乙</span>丙',
+	'前<strong>文</strong><span>甲<p>乙</p>\n</span><p>丙</p>\n', span);
+check('跨块 HTML 保留原有的显式换行', '甲\n<span>\n乙\n</span>',
+	'甲<br />\n<span><p>乙</p>\n</span>', { ...span, preserveLineBreaks: true });
+check('多层 HTML 跨块时仅移除祖先段落，保留前文和后续兄弟', '前<span><b>甲\n\n乙</b></span>后',
+	'前<span><b>甲<p>乙</p>\n</b></span><p>后</p>\n', { allowedTags: ['span', 'b'] });
+
+test('HTML 移交块栈不重放文字、属性或元素，打开的后代继续接收内容', () => {
+	const target = createHtmlRenderer();
+	const events = [];
+	const renderer = {
+		...target,
+		beginToken(type, marker) {
+			if (type === HTML_ELEMENT) events.push(marker);
+			target.beginToken(type, marker);
+		},
+		attr(key, value) { events.push([key, value]); target.attr(key, value); },
+		append(text, token) { events.push(text); target.append(text, token); },
+		discardToken(type, depth) { events.push([type, depth]); target.discardToken(type, depth); }
+	};
+	const parser = createMarkdownParser(renderer, { stream: true, allowedTags: ['span', 'b'] });
+	parser.write('前<span title="x"><b>甲');
+	assert.equal(target.html, '<p>前<span title="x"><b>甲</b></span></p>\n');
+	parser.write('\n\n');
+	assert.equal(target.html, '前<span title="x"><b>甲</b></span>');
+	parser.write('乙</b></span>');
+	parser.end();
+	assert.deepEqual(events, ['前', 'span', ['title', 'x'], 'b', '甲', [PARAGRAPH, 2], '乙']);
+	assert.equal(target.html, '前<span title="x"><b>甲<p>乙</p>\n</b></span>');
+});
+check('HTML 容器内的围栏走块解析', '<span>\n\n```js\nconst a=1;\n```\n\n</span>',
+	'<span><pre><code class="language-js">const a=1;\n</code></pre>\n</span>', span);
+check('HTML 直接接收行内内容和列表，行内代码里的标签不闭合容器', '<span>**甲**\n- `</span>`乙</span>丙',
+	'<span><strong>甲</strong><ul>\n<li><code>&lt;/span&gt;</code>乙</li>\n</ul>\n</span><p>丙</p>\n', span);
 check('rawText 中 Markdown 不生效，关闭后恢复', '<b>**x**</b> **y**',
 	'<p><b>**x**</b> <strong>y</strong></p>\n', { allowedTags: ['b'], rawText: new Set(['b']) });
 check('带引号的属性、反斜杠和文本不互相影响', String.raw`<b title='a > b'>\*x\*</b>`,
@@ -231,3 +266,48 @@ test('标题和全数字表格行不用等到换行才显示', () => {
 check('未闭合白名单标签在表格行内退回文本，不能吞下一格',
 	header + '| <b>x | y |\n| <b>a|b</b> | c |',
 	two(['&lt;b&gt;x', 'y'], ['<b>a|b</b>', 'c']), { allowedTags: ['b'] });
+
+test('soft breaks around block HTML survive arbitrary chunk boundaries', async () => {
+	const { createMarkdownParser, LINE_BREAK } = await import('../index.js');
+	const { createHtmlRenderer } = await import('../html.js');
+	for (const [source, expected] of [
+		['<div>\n<p>X</p>\n<p>Y</p>\n</div>', 0],
+		['A\n<p>X</p>\nB', 0],
+		['<span>A</span>\n<span>B</span>', 1],
+		['A\nB', 1], ['A  \n<p>B</p>', 1], ['A\n<unknown>', 1],
+	]) {
+		for (const chunks of [[source], [...source]]) {
+			const renderer = createHtmlRenderer();
+			let breaks = 0;
+			const parser = createMarkdownParser({ ...renderer, beginToken(type, marker) {
+				if (type === LINE_BREAK) breaks++;
+				renderer.beginToken(type, marker);
+			}}, { allowedTags: ['div', 'p', 'span'], preserveLineBreaks: true });
+			for (const chunk of chunks) parser.write(chunk);
+			parser.end();
+			if (breaks !== expected) throw Error(source + ': ' + breaks);
+		}
+	}
+});
+
+test('块级 HTML 只解包当前段落，保留显式标签和空行分段', async () => {
+	const { strictEqual } = await import('node:assert');
+	const { createMarkdownParser } = await import('../index.js');
+	const { createHtmlRenderer } = await import('../html.js');
+	for (const [source, expected] of [
+		['A<p>X</p>B', 'A<p>X</p>B'],
+		['<p>X</p>\n<p>Y</p>', '<p>X</p><p>Y</p>'],
+		['<span>X</span>', '<p><span>X</span></p>'],
+		['A\n\n<p>X</p>\n\nB', '<p>A</p><p>X</p><p>B</p>'],
+		['<summary>\nX\n</summary>', '<summary>X</summary>'],
+		['<details>\n<summary>X</summary>\n\nHello\n\n</details>', '<details><summary>X</summary><p>Hello</p></details>'],
+	]) {
+		for (const chunks of [[source], [...source]]) {
+			const renderer = createHtmlRenderer();
+			const parser = createMarkdownParser(renderer, { allowedTags: ['p','span','details','summary'], preserveLineBreaks: true });
+			for (const chunk of chunks) parser.write(chunk);
+			parser.end();
+			strictEqual(renderer.html.replaceAll('\n', ''), expected, source);
+		}
+	}
+});

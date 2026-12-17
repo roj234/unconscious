@@ -7,7 +7,7 @@ import {VOID_TAGS} from './tokens.js';
  * @param {Map<string, string> | Set<string>} [allowed]
  * @returns {{name: string, close?: boolean, attrs?: Array<[string, string]>, empty?: boolean} | undefined}
  */
-export function readTag(source, allowed) {
+export function readTag(source, allowed, voidTags = VOID_TAGS) {
 	const head = /^<(\/?)([a-zA-Z][\w:-]*)/.exec(source);
 	if (!head) return;
 	const name = head[2].toLowerCase();
@@ -28,7 +28,7 @@ export function readTag(source, allowed) {
 	}
 	const tail = source.slice(pos, -1).trim();
 	if (tail && tail !== '/') return;
-	return { name, attrs, empty: tail === '/' || VOID_TAGS.has(name) };
+	return { name, attrs, empty: tail === '/' || voidTags.has(name) };
 }
 
 /** @type {Record<string, string>} */

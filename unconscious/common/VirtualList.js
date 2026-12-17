@@ -44,7 +44,9 @@ export class VirtualList {
 	#scrolling = 0;
 
 	#horizontal;
-	#noImmediateUpdate;
+	// 锚点补偿也会触发 scroll，记录浏览器实际接受的坐标（可能取整或被限幅）。
+	#correctedOffset;
+	#viewHeight;
 
 	/**
 	 * 返回 scrollTop 所在的第一个可见项目索引。
@@ -95,6 +97,7 @@ export class VirtualList {
 
 		let scrollAnchorIndex = -1;
 		let sizeChanged = 0;
+		let beforeStartDelta = 0;
 		let aboveAnchorSizeChanged = 0;
 
 		for (let i = 0; i < entries.length; i++) {
@@ -126,11 +129,14 @@ export class VirtualList {
 				item[ITEM_HEIGHT] = measuredSize;
 				sizeChanged += delta;
 
+				if (itemIndex < this._start) beforeStartDelta += delta;
 				if (itemIndex < scrollAnchorIndex) aboveAnchorSizeChanged += delta;
 			}
 		}
 
-		if (!sizeChanged) return;
+		// 总高度不变时，锚点两侧的高度变化仍可能需要补偿。
+		if (scrollAnchorIndex < 0) return;
+		this._offset += beforeStartDelta;
 
 		if (this._height)
 			this._height = Math.max(0, this._height + sizeChanged);
@@ -142,15 +148,8 @@ export class VirtualList {
 		const property = horizontal ? 'scrollLeft' : 'scrollTop';
 		if (Math.abs(wrapper[property] - newOffset) > 0.5) wrapper[property] = newOffset;
 
-		if (!this._dirty) {
-			let recalculated = 0;
-			for (let j = 0; j < this._start; j++) {
-				recalculated += this._h(j);
-			}
-			this._offset = recalculated;
-
-			this.render();
-		}
+		this.#correctedOffset = wrapper[property];
+		if (!this._dirty) this.render();
 	}
 
 	#ro = new ResizeObserver(this.#onResize);
@@ -178,8 +177,6 @@ export class VirtualList {
 		this.#itemAsKey = config.itemKey;
 		this.onReuse = config.onReuse || (this.#itemAsKey ? (node, item, i, nowKey) => node[ITEM_KEY] === nowKey : null);
 		this.#horizontal = config.horizontal;
-		// WIP
-		this.#noImmediateUpdate = config.noEager;
 
 		this._dirty = !!(this.items = config.data);
 
@@ -224,6 +221,7 @@ export class VirtualList {
 		while(i < last) startHeight += getItemHeight(i++);
 		const totalHeight = startHeight + getItemHeight(i);
 
+		this.#correctedOffset = undefined;
 		this._start = last;
 		this._end = last + 1;
 		this._offset = startHeight;
@@ -249,6 +247,9 @@ export class VirtualList {
 		if (targetOffset === this._wrapper[horizontal ? 'scrollLeft' : 'scrollTop']) return;
 
 		const opt = {...options};
+
+		if (opt.block === 'nearest' && this.getValue(itemOrIndex)) return;
+
 		opt[horizontal ? 'left' : 'top'] = targetOffset;
 		this._wrapper.scrollTo(opt);
 
@@ -360,6 +361,17 @@ export class VirtualList {
 		let viewStart = _wrapper[horizontal ? 'scrollLeft' : 'scrollTop'];
 		let viewHeight = _wrapper[horizontal ? 'offsetWidth' : 'offsetHeight'];
 
+		// 测量和锚点补偿期间只补齐缺少的行，不回收刚挂载的边界行。
+		// 否则卸载改变布局，下一次测量又会把同一行加回来。
+		// 实际滚动、视口调整或数据重置后恢复正常回收。
+		if (!totalHeight || viewHeight !== this.#viewHeight || viewStart !== this.#correctedOffset) {
+			this.#correctedOffset = undefined;
+		}
+		this.#viewHeight = viewHeight;
+		const correcting = this.#correctedOffset !== undefined;
+		const keepStart = correcting ? i : items.length;
+		const keepEnd = correcting ? this._end : 0;
+
 		if (scrolling) {
 			viewStart = Math.max(0, totalHeight - viewHeight);
 		}
@@ -388,7 +400,7 @@ export class VirtualList {
 		// 在前部额外渲染
 		{
 			const targetBeginOffset = Math.max(0, viewStart - overscan);
-			while (offset > targetBeginOffset && i > 0) {
+			while ((offset > targetBeginOffset || i > keepStart) && i > 0) {
 				offset -= getItemHeight(--i);
 			}
 		}
@@ -414,7 +426,7 @@ export class VirtualList {
 		{
 			// 将 endExtra 的动态衰减转为对静态边界坐标 targetEndOffset 的检测
 			const targetEndOffset = viewEnd + overscan;
-			while (offset < targetEndOffset && i < items.length) {
+			while ((offset < targetEndOffset || i < keepEnd) && i < items.length) {
 				offset += getItemHeight(i++);
 			}
 		}
@@ -430,7 +442,9 @@ export class VirtualList {
 		if (scrolling) {
 			viewStart = _wrapper[horizontal ? 'scrollWidth' : 'scrollHeight'] - viewHeight;
 			if (viewStart === 0) requestAnimationFrame(this.render);
-			_wrapper[horizontal ? 'scrollLeft' : 'scrollTop'] = viewStart;
+			const property = horizontal ? 'scrollLeft' : 'scrollTop';
+			_wrapper[property] = viewStart;
+			this.#correctedOffset = _wrapper[property];
 		}
 
 		this._dirty = false;
@@ -503,6 +517,6 @@ export class VirtualList {
 		this._start = startIndex;
 		this._end = endIndex;
 
-		if (!this.#noImmediateUpdate) return viewStart != null && newElements.length && this.#onResize(newElements, viewStart);
+		return viewStart != null && newElements.length && this.#onResize(newElements, viewStart);
 	}
 }

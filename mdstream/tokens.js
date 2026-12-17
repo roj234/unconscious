@@ -1,6 +1,4 @@
 
-export const VOID_TAGS = /*#__PURE__*/ new Set(["area","base","br","col","embed","hr","img","input","link","meta","source","track","wbr"]);
-
 /**
  *
  * @param {string[]} tags
@@ -61,3 +59,11 @@ export const
 	CHECKED = "checked",
 	START   = "start",
 	ALIGN   = "align";
+
+const setOf = s => new Set(s.split(' '));
+const NP_TAG = 'table thead tbody tfoot tr colgroup ul ol p summary h1 h2 h3 h4 h5 h6 pre';
+
+export const VOID_TAGS = setOf("area base br col embed hr img input link meta source track wbr");
+export const RAW_TEXT_TAGS = setOf('style script textarea pre');
+export const NO_PARAGRAPH_TAGS = setOf(NP_TAG);
+export const BLOCK_TAGS = setOf('address article aside blockquote center details div dl dt dd fieldset figure figcaption footer form header hr li main nav pre section caption th td '+NP_TAG);
