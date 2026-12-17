@@ -1,6 +1,6 @@
 {
 	"name": "@roj234/fetch-proxy",
-	"version": "1.0.1",
+	"version": "1.0.2",
 	"description": "WHATWG fetch built on node:http(s), plus a SOCKS5 agent.",
 	"type": "module",
 	"license": "BSD-3-Clause",

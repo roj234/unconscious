@@ -388,11 +388,6 @@ const $LISTENERS = /* #__PURE__ */ debugSymbol("Listeners");
 const $DISPOSABLE = /* #__PURE__ */ debugSymbol("DisposableRef");
 const $SELF = debugSymbol("Self(Idx)");
 /**
- * 嵌套代理不能在holder容器中用symbol保存数据
- * @type {WeakMap<Object, Proxy>}
- */
-const deepProxyCache = /* #__PURE__ */ new WeakMap();
-/**
  * 依赖捕获
  * @type {Set<Reactive>}
  */
@@ -404,46 +399,15 @@ export const __createState = (value) => ({
 });
 export const __capture = (state) => dependCapture?.add(state);
 
-/**
- *
- * @param {Object} target
- * @param {string|symbol} prop
- * @param {Proxy} initialProxy
- * @returns {Proxy|*}
- */
-const getDeep = (target, prop, initialProxy) => {
-	if (prop === $LISTENERS) return new Map; // not implemented yet
-	if (prop === "value") return target;
+const getState = (target, prop, proxy) => {
+	if (dependCapture != null && prop !== $LISTENERS && prop !== $DISPOSABLE) dependCapture.add(proxy);
 
-	const value = target[prop];
-	if (typeof value !== "object" || value == null || isReactive(value)) return value;
-
-	let newProxy = deepProxyCache.get(value);
-	if (newProxy == null) {
-		newProxy = new Proxy(value, {
-			get: (target, prop) => getDeep(target, prop, initialProxy),
-			set: (target, prop, value) => DeepProxy.set(target, prop, value, initialProxy)
-		});
-		deepProxyCache.set(value, newProxy);
-	}
-	return newProxy;
-};
-
-/**
- *
- * @param {boolean} deep
- */
-const getArray = deep => (target, prop, proxy) => {
-	if (dependCapture != null) dependCapture.add(proxy);
-
-	if (Object.hasOwn(target, prop)) return target[prop];
 	if (prop === $SELF) return target;
+	if (Object.hasOwn(target, prop)) return target[prop];
 
 	const container = target.value;
-	if (prop === "toJSON") return () => container;
-
-	let value = container?.[prop];
-	//if (isReactive(value)) return value;
+	const value = container?.[prop];
+	if (prop === "toJSON" && typeof value !== "function") return () => container;
 
 	if (typeof value === "function") {
 		// 无法知道什么是不是数组，可能的类型太多了
@@ -459,7 +423,7 @@ const getArray = deep => (target, prop, proxy) => {
 			return value.bind(container);
 		}
 	} else {
-		return deep ? getDeep(container, prop, proxy) : value;
+		return value;
 	}
 };
 
@@ -470,23 +434,31 @@ const _ALWAYS_FALSE = () => false;
  */
 const
 	proxyCommons = {
-		//getOwnPropertyDescriptor: (target, p) => Reflect.getOwnPropertyDescriptor(unconscious(target), p),
-		//getPrototypeOf: (target) => Reflect.getPrototypeOf(unconscious(target)),
+		getOwnPropertyDescriptor: (target, p) => {
+			const desc = Reflect.getOwnPropertyDescriptor(unconscious(target), p);
+			// 真实 target 是可扩展的 holder，不能虚构不可配置属性（如数组 length）。
+			if (desc) desc.configurable = true;
+			return desc;
+		},
+		getPrototypeOf: (target) => Reflect.getPrototypeOf(unconscious(target)),
 		has: (target, p) => Reflect.has(unconscious(target), p),
 		ownKeys: (target) => Reflect.ownKeys(unconscious(target)),
 		setPrototypeOf: _ALWAYS_FALSE,
-		defineProperty: (target, key, value) => {
+		defineProperty(target, key, descriptor) {
+			if (descriptor.configurable === false) return false;
+			if (!Reflect.defineProperty(unconscious(target), key, descriptor)) return false;
 			$update(target);
-			return Reflect.defineProperty(target.value, key, value);
+			return true;
 		},
-		deleteProperty: (target, p) => {
+		deleteProperty(target, key) {
+			if (!Reflect.deleteProperty(unconscious(target), key)) return false;
 			$update(target);
-			return delete target.value[p];
+			return true;
 		}
 	},
 	ShallowProxy = {
 		...proxyCommons,
-		get: getArray(false),
+		get: getState,
 		set(target, prop, value, proxy) {
 			const container = target.value;
 			if (prop === "value") {
@@ -504,24 +476,6 @@ const
 
 			return true;
 		},
-	},
-	DeepProxy = {
-		get: getArray(true),
-		set(target, prop, value, proxy) {
-			if (isReactive(value)) value = value.value;
-
-			if (target[prop] !== value) {
-				target[prop] = value;
-				if (typeof prop !== 'symbol')
-					$update(proxy);
-			}
-			return true;
-		}
-	},
-	DeepShallowProxy = {
-		...proxyCommons,
-		get: DeepProxy.get,
-		set: ShallowProxy.set
 	};
 
 const MUTATOR_METHODS = /* #__PURE__ */ new Set([
@@ -533,25 +487,15 @@ const MUTATOR_METHODS = /* #__PURE__ */ new Set([
 ]);
 
 /**
- * 将对象转换为响应式代理（支持浅层/深度响应式）
+ * 将对象转换为响应式代理（仅第一层），嵌套修改后手动调用 $update。
  * @template T
- * @param {T} object - 需要代理的目标对象
- * @param {boolean} [deep=false] - 是否启用深度响应
- * @param {Map} [initialListeners]
- * @param {string} [__stateId]
- * @returns {Reactive<T> & T} 响应式代理对象
+ * @param {T} object
+ * @param {string} [__stateId] 由开发模式编译器注入
+ * @returns {Reactive<T> & T}
  */
-export const $state = (object, deep, initialListeners = new Map, __stateId) => {
+export const $state = (object, __stateId) => {
 	if (isReactive(object)) return object;
-
-	let proxy = new Proxy(
-		{
-			value: object,
-			[$LISTENERS]: initialListeners
-		},
-		deep ? DeepShallowProxy : ShallowProxy
-	);
-
+	const proxy = new Proxy(__createState(object), ShallowProxy);
 	if (import.meta.env.DEV) return __HMR.captureState(proxy, __stateId);
 	return proxy;
 };
@@ -651,7 +595,8 @@ export const $unwatch = (object, listener) => {
 		for (const obj of objects)
 			if (obj !== object) $unwatch(obj, listener);
 	}
-	if (updatePending) updatePending.delete(listener);
+	const owners = updatePending?.get(listener);
+	if (owners?.delete(listeners) && !owners.size) updatePending.delete(listener);
 	if (typeof cleanup === "function") cleanup();
 };
 
@@ -954,7 +899,11 @@ export const $update = object => {
 
 	const listeners = object[$LISTENERS];
 	for (const [listener, cleanup] of listeners) {
-		if (typeof cleanup === "function") cleanup();
+		if (typeof cleanup === "function") {
+			listeners.set(listener, undefined);
+			cleanup();
+			if (!listeners.has(listener)) continue;
+		}
 		let owners = updatePending.get(listener);
 		if (!owners) {
 			updatePending.set(listener, owners = new Set());
@@ -1689,7 +1638,6 @@ const initStores = () => {
  * @param {string} key - 唯一标识符 (相同key返回相同实例)
  * @param {T | (() => T)} initializer - 初始值或获取初始值的函数
  * @param {Object} [options] - 配置选项
- * @param {boolean} [options.deep=true] - 自动深层代理
  * @param {boolean} [options.persist=false] - 持久化到localStorage
  * @param {function(T):string} [options.ser=JSON.stringify] - 数据序列化方法
  * @param {function(string):T} [options.deser=JSON.parse] - 数据反序列化方法
@@ -1825,7 +1773,13 @@ export const $asyncState = (fetcher, value, initialValue) => {
 		$update(proxy);
 	};
 
+	let controller;
 	const callback = () => {
+		// 取消上一个任务
+		controller?.abort();
+		controller = new AbortController();
+		const { signal } = controller;
+
 		state.loading = true;
 		state.error = false;
 		// 直接触发更新不修改proxy.value
@@ -1834,7 +1788,7 @@ export const $asyncState = (fetcher, value, initialValue) => {
 		const v = ++version;
 
 		try {
-			const data = fetcher(unconscious(value));
+			const data = fetcher(unconscious(value), signal);
 			if (data instanceof Promise) {
 				state.promise = data;
 				data.then((r) => success(r, v)).catch(r => failure(r, v));
@@ -1897,15 +1851,15 @@ export const $effect = callback => {
 	const prevCapture = dependCapture;
 	dependCapture = new Set();
 
-	let dependencies;
+	let dependencies, cleanup;
 	try {
-		callback();
+		cleanup = callback();
 	} finally {
 		dependencies = [...dependCapture];
 		dependCapture = prevCapture;
 	}
 
-	$watch(dependencies, callback);
+	for (const dep of dependencies) dep[$LISTENERS].set(callback, cleanup);
 };
 
 /**

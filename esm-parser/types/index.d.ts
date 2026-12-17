@@ -40,7 +40,7 @@ export type DeclarationType =
     | 'const'
     | 'function'
     | 'class'
-    /** `export async function`；`async` 和 `function` 之间的换行不会被拒绝 */
+    /** `export async function` 或 `export default async function` */
     | 'async'
     /** `export default <任意表达式>`（值不是函数/类） */
     | 'default';
@@ -71,7 +71,7 @@ export interface ExportNode extends BaseNode {
     names: string[];
     /**
      * 类型为 d 表示使用了解构语法，`names` 不可靠。
-     * 类型为 e 表示 statementEnd 不可靠
+     * e 为旧版本的边界标记；新版不能确定结束位置时抛出 ESMParseError。
      */
     uncertain?: 'd' | 'e';
     /**
@@ -131,11 +131,11 @@ export class ESMParseError extends SyntaxError {
 /**
  * 扫出整份源码里的 import / export 片段，不一定按出现顺序返回。
  *
- * - 除非确定所有换行符都是 \n 否则你必须用 @roj234/shared/strings 里面的 normalizeLineTerminator 规范化换行符
- * - `replaceModule` 内部会排序，乱序输入也能正确拼接。
- * - 这不是完整的语法分析器，所以部分特殊语法会导致抛出异常，或多识别import语句，具体见测试。
- * - 但它保证：一旦解析成功，那么绝不漏解析（但可能多解析）
- * - 体积小而且速度尚可
+ * - 输入为标准 ECMAScript 模块源码。原生支持 LF、CR、CRLF、LS、PS，无需改写换行符。
+ * - 位置都是原始字符串的 UTF-16 下标。动态导入可以嵌套，不要同时替换重叠的区间。
+ * - 这是模块扫描器，不校验完整 JS 语法。遇到无法判定的斜杠或不支持的词法结构时抛错，
+ *   不返回部分结果。调用者应中止本次处理，不要将异常当成空的模块列表。
+ * - `source === null` 表示存在动态导入但路径不是字符串字面量；解构导出的 names 见 uncertain。
  *
  * @throws {ESMParseError}
  *
@@ -159,8 +159,7 @@ export interface ReplaceRange {
 }
 
 /**
- * 一个替换片段。`replacement` 省略或为 `null` / `undefined` 时该片段被跳过
- * （`ModuleNode` 本身没有 `replacement` 字段，直接传节点即等价于全部跳过）。
+ * 一个替换片段。`text` 省略或为 `null` / `undefined` 时该片段被跳过。
  */
 export interface ReplaceSegment extends ReplaceRange {
     /** 替换文本；用 `''` 表示删除 */

@@ -26,7 +26,7 @@
 ## 1. 核心技术特征与 API 速查
 
 ### 1.1 响应式核心（Full Mode）
-* **`$state(obj, deep?)`**: 创建响应式代理。基本类型修改 `.value`；对象/数组直接修改或使用 mutator 方法（`push`/`pop`等）。
+* **`$state(obj)`**: 创建响应式代理。基本类型修改 `.value`；对象/数组直接修改或使用 mutator 方法（`push`/`pop`等）。
 * **`$computed(fn, deps?)`**: 计算属性，自动追踪依赖，也可以手动传入。
 * **`$watch(targets, cb, triggerNow? = true)`**: 监听变化。`cb` 可返回一个清理函数（在下一次触发或销毁前执行）。
 * **`$effect(fn)`**: 自动依赖副作用。

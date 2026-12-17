@@ -46,7 +46,7 @@ export function unconscious<T>(object: Reactive<T>): T;
 export function $cleanup(element: Element | Text, listenerKey: [Reactive<any>, Function] | Function): void;
 export function $dispose(element: Element | Text, keep?: [Reactive<any>, Function]): void;
 
-export function $state<T>(object: T, deep?: boolean): Reactive<T>;
+export function $state<T>(object: T): Reactive<T>;
 export function $stampLock<T>(state: Reactive<T>, value?: T): Reactive<T>;
 export function $watch(objects: Reactive<any> | Reactive<any>[] | (() => any), listener: () => Function | void, triggerNow?: boolean): void;
 export function $watchOn(object: Reactive<any>, listener: () => void, element: HTMLElement): void;
@@ -188,11 +188,6 @@ export function $store<T>(
     initializer: T | (() => T),
     options?: {
         /**
-         * 自动深层代理
-         * @default true
-         */
-        deep?: boolean;
-        /**
          * 持久化到localStorage
          * @default false
          */
@@ -220,7 +215,7 @@ export type ReactivePromise<T> = Reactive<T> & {
 
 /**
  * 异步状态
- * @param fetcher - 异步数据获取函数，接收参数并返回 Promise
+ * @param fetcher - 加载函数；参数变更、作用域销毁或最后一个订阅取消时中止进行中的请求
  * @param arg - 静态或响应式参数
  * @param initialValue - 初始值
  * @example
@@ -243,7 +238,7 @@ export type ReactivePromise<T> = Reactive<T> & {
  * 3. 自动管理 loading 和 error
  */
 export function $asyncState<T, R>(
-    fetcher: (arg: T) => Promise<R>,
+    fetcher: (arg: T, signal: AbortSignal) => Promise<R> | R,
     arg?: T | Reactive<T>,
     initialValue?: R
 ): ReactivePromise<R>;

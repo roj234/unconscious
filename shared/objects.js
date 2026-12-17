@@ -218,7 +218,7 @@ export function patch(obj, diff) {
 					if (diffVal?.$ === DEL) {
 						delete obj[key];
 					} else {
-						obj[key] = patch(obj[key], diffVal, shallowCopy);
+						obj[key] = patch(obj[key], diffVal);
 					}
 				}
 				return obj;

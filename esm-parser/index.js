@@ -1,177 +1,116 @@
-// noinspection JSBitwiseOperatorUsage
-
-import {locate} from "@roj234/shared/strings";
-import {createJsonParser} from "@roj234/stream-json";
-import {AS_IS} from "@roj234/shared";
+import {locate} from '@roj234/shared/strings';
+import {immutableObjectMap} from "@roj234/shared/objects";
 
 export class ESMParseError extends SyntaxError {
-	/**
-	 * @param {string} message
-	 * @param {string} code
-	 * @param {number} offset
-	 */
 	constructor(message, code, offset) {
-		super(`${message}\n`+locate(code, offset));
+		super(`${message}\n` + locate(code, offset));
 		this.name = 'ESMParseError';
 		this.offset = offset;
 	}
 }
 
-const STOP_TOP = /\/[/*]?|['"`]|\b(?:import|export)\b/g;
-const STOP_ASI = /['"`;(){}\[\],\n]|\/[/*]?|\b(?:import|export)\b/g;
-const TEMPLATE_STRING = /[`\\]|\$\{/g;
-const WHITESPACES = /(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)+/y;
+// 热路径只取 token 的类别和必要的上下文，不构建 token 列表或 AST。
+const LINE = /[\r\n\u2028\u2029]/g;
+const HAS_LINE = /[\r\n\u2028\u2029]/;
+const SPACE = /\s/u;
+const TEMPLATE = /[`\\]|\$\{/g;
 const IDENTIFIER = /[$_\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]*/uy;
 const IDENTIFIER1 = /^[$_\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]*$/u;
-
+const ESCAPED_ID = /(?:[$\u200C\u200D\p{ID_Continue}]|\\u(?:[\da-fA-F]{4}|\{[\da-fA-F]+\}))+/uy;
+const NUMBER = /(?:0[xX][\da-fA-F_]+n?|0[bB][01_]+n?|0[oO][0-7_]+n?|(?:[\d_]+(?:\.[\d_]*)?|\.[\d_]+)(?:[eE][+-]?[\d_]+)?n?)/y;
 const VAR = /^(?:var|let|const)$/;
 const DECL = /^(?:async|function|class|var|let|const)$/;
+const CONTROL = /^(?:if|while|for|with|switch|catch)$/;
+const BEFORE_EXPR = /^(?:return|throw|case|typeof|void|delete|new|in|instanceof|await|yield|extends|else|do|default|debugger|break|continue|function|class|const|var)$/;
 
-const WORD = /[\p{L}\p{N}_]/u;
-const SPACE = /\s/;
-
-const WHITESPACE_ID = 1, CONTINUES_ID = 2, WORD_ID = 4, REGEXP_FLAGS_ID = 8;
-
-const CHAR_TRAITS = new Uint8Array(128);
-const fill = (chars, flag) => {
-	for (let i = 0; i < chars.length; i++) {
-		CHAR_TRAITS[chars.charCodeAt(i)] |= flag;
-	}
-};
-
-fill("\t\n\v\f\r ", WHITESPACE_ID);
-fill(".([`+-*/%&|^<>=?:,", CONTINUES_ID);
-fill("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$", WORD_ID);
-fill("iydsmgu", REGEXP_FLAGS_ID);
-
-
-/**
- * @param {string} code
- * @param {number} at
- * @return {boolean}
- */
-const isSpace = (code, at) => {
-	const c = code.charCodeAt(at);
-	return c > 0x7F ? SPACE.test(code[at]) : (CHAR_TRAITS[c] & WHITESPACE_ID);
+const WS = 1, ID = 2, DIGIT = 4, FLAG = 8;
+const traits = new Uint8Array(128);
+for (const [chars, bit] of [[' \t\v\f\r\n', WS], ['abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$', ID], ['0123456789', DIGIT], ['dgimsuvy', FLAG]]) {
+	for (const c of chars) traits[c.charCodeAt(0)] |= bit;
 }
+const isLine = c => c === 10 || c === 13 || c === 0x2028 || c === 0x2029;
+const map = immutableObjectMap({n:'\n', r:'\r', t:'\t', v:'\v', f:'\f', b:'\b', 0:'\0'});
 
-/**
- * @param {string} code
- * @param {number} at
- * @return {boolean}
- */
-const puncOrWord = (code, at) => {
-	const c = code.charCodeAt(at);
-	return c > 0x7F ? WORD.test(code[at]) : (CHAR_TRAITS[c] & WORD_ID);
-};
+// / 的词法目标：刚读完操作数、需要表达式、暂不确定。未知不能降级成任一读法。
+const VALUE = 0, EXPR = 1, UNKNOWN = 2;
+// 普通括号直接存右括号字符码，特殊括号存用途。
+const HEAD = 1, FOR = 2, DYNAMIC = 3, SUBST = 4, BLOCK = 5, OBJECT = 6, CLASS = 7;
+const CLOSE = [0, 41, 41, 41, 125, 125, 125, 125];
 
-// 正则处理
-
-/** 后面必须接表达式的保留字：紧跟的 `/` 只能是正则。 */
-const EXPR_AFTER = /^(?:return|typeof|instanceof|in|new|delete|void|throw|case|do|else|yield|await|extends)$/u;
-/** `for (x of y)` 头里的 `of`：前面是操作数或右括号时才算关键字 */
-const OF_AFTER = /[\p{ID_Continue}$)\]]$/u;
-/** 能结束一个表达式的最后一个字符 */
-const OPERAND_END = /(?:\+\+|--|[)\]}\p{ID_Continue}'"`$])$/u;
-/**
- * 刚才扫到的词能不能结束表达式（决定紧跟的 `/` 是除号还是正则）。
- * @param {string} word
- * @param {string|undefined} before
- */
-const endsOperand = (word, before) => {
-	if (!word) return false;
-	if (word === '.') return before >= '0' && before <= '9';
-	if (word === 'of') return before === undefined || !OF_AFTER.test(before);
-	if (EXPR_AFTER.test(word) && before !== '.') return false;
-	return OPERAND_END.test(word);
-};
-
-const isLinebreak = ch => ch === 10 || ch === 13;
-
-/**
- * 扫出整份源码里的 import / export 片段。
- * @param {string} code
- * @returns {object[]}
- */
+/** 扫描标准 JS 模块，返回的区间始终指向原始字符串。 */
 export function parseModule(code) {
 	const length = code.length;
-	/** @type {object[]} */
-	const nodes = [];
-	/** @type {number[]} */
-	const tpl = [];
+	const nodes = [], stack = [], dynamic = [];
+	let i = 0, depth = 0, goal = EXPR, prev = '', lastEnd = 0;
+	let pending = null, binding = false, bodies = 0, bareBinding = false;
+	const variables = []; // 各层 let/var 的声明列表；逗号后可以再次出现无初始化器的名字。
+	// 顶层的函数/类声明在 } 处结束；作为初始化表达式时还可以继续运算。
+	let declarationBody = false;
+	const fail = (message, at = i) => { throw new ESMParseError(message, code, at); };
 
-	let i = 0;
-	let depth = 0;
-
-	let tail = ''; // 最近个有意义字符
-	let tailBefore; // tail 前面那个非空白字符
-	let tailLinebreak;
-	let stopAt = STOP_TOP;
-
-	let pendExport = null; // 语法没给出边界、正等ASI的 export 节点
-	let pendForClassInherit = false;
-	let pendForFunctionBody = false;
-	let pendForVarDecl = false;
-	let lastInterested = 0;
-
-	const dynStack = [];
-
-	const fail = (message, at = i) => {
-		throw new ESMParseError(message, code, at);
+	const lineEnd = at => {
+		LINE.lastIndex = at;
+		return LINE.test(code) ? LINE.lastIndex - 1 : length;
 	};
-
-	/** 按当前上下文挑停靠点：模板原文 / 要数括号的代码 / 平时 */
-	const updateStop = () => {
-		stopAt = tpl.at(-1) === 0 ? TEMPLATE_STRING : pendExport || dynStack.length || tpl.length ? STOP_ASI : STOP_TOP;
-	};
-
-	//region Tokenizer
-	const nextToken = from => {
-		let p = from;
-		let c;
-		while (CHAR_TRAITS[c = code.charCodeAt(p)] & WHITESPACE_ID) p++;
-
-		if (c === 47/* / */ || c > 0x7F) {
-			WHITESPACES.lastIndex = p;
-			return WHITESPACES.test(code) ? WHITESPACES.lastIndex : p;
+	const nextToken = p => {
+		while (p < length) {
+			const c = code.charCodeAt(p);
+			if (traits[c] & WS || c > 127 && SPACE.test(code[p])) p++;
+			else if (c === 47 && code[p + 1] === '/') p = lineEnd(p + 2);
+			else if (c === 47 && code[p + 1] === '*') {
+				const end = code.indexOf('*/', p + 2);
+				if (end < 0) fail('未闭合的块注释', p);
+				p = end + 2;
+			} else break;
 		}
 		return p;
 	};
 
+	// esbuild 默认会把非 ASCII 的名字输出成 Unicode 转义。
+	const escapedName = at => {
+		ESCAPED_ID.lastIndex = at;
+		if (!ESCAPED_ID.test(code)) fail('无效的标识符转义', at);
+		const name = code.slice(at, i = ESCAPED_ID.lastIndex).replace(/\\u(\{[\da-fA-F]+\}|[\da-fA-F]{4})/g, (_, hex) => {
+			const cp = parseInt(hex[0] === '{' ? hex.slice(1, -1) : hex, 16);
+			if (cp > 0x10ffff) fail('无效的 Unicode 码点', at);
+			return String.fromCodePoint(cp);
+		});
+		if (!IDENTIFIER1.test(name) || code[i] === '\\') fail('无效的标识符转义', at);
+		return name;
+	};
 	const readIdentifier = () => {
 		IDENTIFIER.lastIndex = i = nextToken(i);
-		return IDENTIFIER.test(code) ? code.slice(i, i = IDENTIFIER.lastIndex) : null;
+		if (code[i] === '\\') return escapedName(i);
+		if (!IDENTIFIER.test(code)) return null;
+		return code[IDENTIFIER.lastIndex] === '\\' ? escapedName(i) : code.slice(i, i = IDENTIFIER.lastIndex);
 	};
-
-	/**
-	 * @param {number} quote
-	 * @param {number} from
-	 */
 	const matchString = (quote, from) => {
-		for (let p = from + 1; p < code.length; p++) {
-			const ch = code.charCodeAt(p);
-			if (ch === 92/* \ */) { p++; continue; }
-			if (ch === quote) return p + 1;
-			// 字符串里不允许换行
-			if (isLinebreak(ch)) break;
+		for (let p = from + 1; p < length; p++) {
+			const c = code.charCodeAt(p);
+			if (c === quote) return p + 1;
+			if (c === 92) {
+				if (code.charCodeAt(++p) === 13 && code.charCodeAt(p + 1) === 10) p++;
+			} else if (c === 10 || c === 13) break;
 		}
-		return fail('未闭合的字符串字面量', from);
-	}
-
+		fail('未闭合的字符串字面量', from);
+	};
+	// 仅对需要返回的字符串解码。JS 的转义（包括续行）不等同于 JSON。
 	const readString = () => {
-		const at = nextToken(i);
-		const quote = code.charCodeAt(at);
+		const at = nextToken(i), quote = code.charCodeAt(at);
 		if (quote !== 39 && quote !== 34) return null;
-
 		i = matchString(quote, at);
-		const part = code.slice(at + 1, i - 1);
-		if (part.includes('\\')) {
-			const parser = createJsonParser(AS_IS, { json5: true, unescape: true });
-			parser.write(part);
-			return parser.end(true);
-		} else {
-			return part;
-		}
+		const raw = code.slice(at + 1, i - 1);
+		if (!raw.includes('\\')) return raw;
+		return raw.replace(/\\(\r\n|x[\da-fA-F]{2}|u(?:[\da-fA-F]{4}|\{[\da-fA-F]+\})|[\s\S])/g, (_, esc, pos) => {
+			if (isLine(esc.charCodeAt(0))) return '';
+			if (esc[0] === 'u' || esc[0] === 'x') {
+				const n = parseInt(esc[1] === '{' ? esc.slice(2, -1) : esc.slice(1), 16);
+				if (!(n <= 0x10ffff)) fail('无效的字符串转义', at + 1 + pos);
+				return String.fromCodePoint(n);
+			}
+			if (/[1-9]/.test(esc) || esc === '0' && /\d/.test(raw[pos + 2])) fail('无效的数字转义', at + 1 + pos);
+			return map[esc] ?? esc;
+		});
 	};
 
 	const readPunctuation = char => {
@@ -224,7 +163,7 @@ export function parseModule(code) {
 			else if (w) fail("期望 as");
 
 			specifiers.push({name, alias});
-			readPunctuation(',');
+			if (!readPunctuation(',') && code[nextToken(i)] !== '}') fail('期望 , 或 }');
 		}
 		return specifiers;
 	};
@@ -242,8 +181,9 @@ export function parseModule(code) {
 		while (!readPunctuation('}')) {
 			const key = readIdentifier() ?? readString() ?? fail('未闭合的 import attributes');
 			if (!readPunctuation(':')) fail('期望 :');
-			entries[key] = readStringRequired();
-			readPunctuation(',');
+			if (Object.hasOwn(entries, key)) fail('重复的 import attribute');
+			Object.defineProperty(entries, key, {value: readStringRequired(), enumerable: true, writable: true, configurable: true});
+			if (!readPunctuation(',') && code[nextToken(i)] !== '}') fail('期望 , 或 }');
 		}
 		node.attribute = {keyword, entries};
 	};
@@ -316,343 +256,269 @@ export function parseModule(code) {
 		}
 
 		let kind = readIdentifier();
-		if (kind === null) return null; // { export: 1 }：属性名，不是语句
+		if (kind === null) fail('期望导出声明', start);
 
-		let foundFunction = false;
 		if (kind === 'default') {
 			node.default = true;
-			prefixEnd = i; // 前缀=export default
+			prefixEnd = i;
 			kind = readIdentifier();
-			// 规范要求 async 和 function 之间不能有换行。但有换行是语法错误。所以我不管，坏的变好了也不错？
-			if (kind === 'async' && (foundFunction = true, readIdentifier()) !== 'function') kind = null;
-			if (kind !== 'function' && kind !== 'class' && kind !== 'async') {
-				i = prefixEnd; // 任意表达式：边界靠 ASI
-				node.declaration = 'default';
-				return endNode(node, i);
-			}
-		} else if (!DECL.test(kind)) {
-			i = prefixEnd;
-			return;
 		}
-
-		node.declaration = kind;
-		endNode(node, prefixEnd);
-
-		if (VAR.test(kind)) return node; // 声明列表：边界靠 ASI
-
-		// 数括号
-		if (kind === 'async' && !foundFunction) readIdentifier();
-		readPunctuation('*');
-		const name = readIdentifier();
-		if (name === 'extends') pendForClassInherit = true;
-		else if (name !== null) node.names.push(name);
-		return node;
+		if (kind === 'async') {
+			const after = i;
+			if (readIdentifier() !== 'function' || HAS_LINE.test(code.slice(after, i))) kind = null;
+		}
+		if (node.default && kind !== 'class' && kind !== 'function' && kind !== 'async') {
+			i = prefixEnd;
+			node.declaration = 'default';
+		} else {
+			if (!DECL.test(kind)) fail('不支持的导出声明', start);
+			node.declaration = kind;
+			if (VAR.test(kind)) binding = true;
+			else {
+				bodies = 1;
+				declarationBody = true;
+				if (kind !== 'class') readPunctuation('*');
+				const save = i, name = readIdentifier();
+				if (name === 'extends' || name === null) i = save;
+				else node.names.push(name);
+			}
+		}
+		return endNode(node, prefixEnd);
 	}
 
-	const finishStmt = end => {
-		pendExport.statementEnd = end;
-		pendExport = null;
-		depth = 0;
-		pendForVarDecl = pendForFunctionBody = false;
-		pendForClassInherit = false;
-		i = end;
-		tail = ';'; // 语句结束
-		updateStop();
+	const finish = end => {
+		if (binding || bodies || end <= pending.end || goal === EXPR) fail('不完整的导出声明', pending.start);
+		pending.statementEnd = end;
+		pending = null;
+		declarationBody = false;
+	};
+	const continued = at => {
+		const c = code[at];
+		if (c === '+' || c === '-') return code[at + 1] !== c;
+		if (c === '!') return code[at + 1] === '=';
+		if (c === '.') return !(traits[code.charCodeAt(at + 1)] & DIGIT);
+		if (c === 'i') {
+			IDENTIFIER.lastIndex = at;
+			const word = IDENTIFIER.exec(code)[0];
+			return word === 'in' || word === 'instanceof';
+		}
+		return '([`*/%&|^<>=?:,;'.includes(c);
+	};
+	const regexpEnd = at => {
+		let cls = false;
+		for (let p = at + 1; p < length; p++) {
+			const c = code.charCodeAt(p);
+			if (isLine(c)) break;
+			if (c === 92) {
+				if (isLine(code.charCodeAt(++p))) break;
+			} else if (c === 91) cls = true;
+			else if (c === 93) cls = false;
+			else if (c === 47 && !cls) {
+				while (traits[code.charCodeAt(++p)] & FLAG) {}
+				if (traits[code.charCodeAt(p)] & (ID | DIGIT) || code[p] === '\\') fail('未知的正则标志', p);
+				return p;
+			}
+		}
+		fail('未闭合的正则字面量', at);
+	};
+	// 模板原文与插值表达式共用括号栈。遇 ${ 就回到普通扫描。
+	const template = at => {
+		TEMPLATE.lastIndex = at + 1;
+		while (TEMPLATE.test(code)) {
+			i = TEMPLATE.lastIndex;
+			if (code[i - 1] === '\\') { TEMPLATE.lastIndex++; continue; }
+			if (code[i - 1] === '`') { goal = VALUE; return 'value'; }
+			stack[depth++] = SUBST;
+			goal = EXPR;
+			return '${';
+		}
+		fail('未闭合的模板字面量', at);
 	};
 
-	if (code.startsWith('#!')) {
-		const hashbangEnd = code.indexOf('\n');
-		i = hashbangEnd < 0 ? length : hashbangEnd;
-	}
-
-	//region 主循环
+	if (code.startsWith('#!')) i = lineEnd(2);
 	while (i < length) {
-		stopAt.lastIndex = i;
-		const match = stopAt.exec(code);
-		const at = match === null ? length : match.index;
-
-		tailLinebreak = 0;
-
-		let gapEnd = at;
-		while (gapEnd > i && isSpace(code, gapEnd - 1)) {
-			gapEnd--;
-			tailLinebreak |= isLinebreak(code.charCodeAt(gapEnd));
+		let c = code.charCodeAt(i);
+		if (traits[c] & WS || c === 47 || c > 127) {
+			i = nextToken(i);
+			if (i === length) break;
+			c = code.charCodeAt(i);
 		}
+		const at = i, mask = traits[c];
+		const newline = at > lastEnd && (pending && !depth || bareBinding || prev === 'break' || prev === 'continue' || c === 43 || c === 45 || c === 47)
+			&& HAS_LINE.test(code.slice(lastEnd, at));
+		// 无初始化器的声明换行后，除 =、逗号或分号外都必须另起语句。
+		const bareList = bareBinding === 2;
+		const endBinding = bareBinding && newline && c !== 61 && c !== 44 && c !== 59;
+		bareBinding = false;
+		if (pending && !depth && !binding && !bodies && newline && goal !== EXPR && (endBinding || !continued(at))) {
+			finish(lastEnd);
+			prev = ';';
+			goal = EXPR;
+		} else if (endBinding) goal = bareList ? UNKNOWN : EXPR;
+		if (endBinding) variables[depth] = false;
 
-		if (gapEnd > i) {
-			tail = '';
-			tailBefore = undefined;
-
-			let end = gapEnd-1;
-			while (end >= i) {
-				if (isSpace(code, end)) end--;
-				else {
-					const kind = puncOrWord(code, end);
-					let start = end;
-					for (; start >= i; start--) {
-						if (isSpace(code, start) || puncOrWord(code, start) !== kind) break;
+		let token;
+		if (mask & ID || c > 127 || c === 92) {
+			let p = at;
+			if (mask & ID) while (traits[code.charCodeAt(++p)] & (ID | DIGIT)) {}
+			if (code.charCodeAt(p) > 127) {
+				IDENTIFIER.lastIndex = at;
+				if (!IDENTIFIER.test(code)) fail('无法识别的字符', at);
+				p = IDENTIFIER.lastIndex;
+			}
+			i = p;
+			token = code.charCodeAt(p) === 92 ? escapedName(at) : p === at + 1 && !binding ? 'id' : code.slice(at, p);
+			if (prev === '.' || prev === '#') {
+				token = 'property';
+				goal = VALUE;
+			} else if (binding) {
+				pending.names.push(token);
+				bareBinding = pending.declaration !== 'const';
+				binding = false;
+				goal = VALUE;
+			} else if (token === 'import' || token === 'export') {
+				const next = nextToken(i);
+				if (token === 'import' && code[next] === '(') {
+					i = next + 1;
+					const startArg = i;
+					if (code[nextToken(i)] === ')' && !depth) fail('import() 缺少参数', at);
+					let source = readString();
+					if (source !== null) {
+						const end = code[nextToken(i)];
+						if (end !== ',' && end !== ')') source = null;
 					}
-
-					tail = code.slice(start+1, end+1);
-					tailBefore = code[start];
-
-					const last = code.charCodeAt(end);
-					if (last >= 97 && last <= 122 && (tail === 'of' || EXPR_AFTER.test(tail))) {
-						while (start >= i) {
-							if (isSpace(code, start)) start--;
-							else {
-								tailBefore = code[start];
-								break;
+					dynamic.push({node: {type: 'importDynamic', start: at, source, sourceEnd: source === null ? startArg : i}, heritage: prev === 'extends'});
+					stack[depth++] = DYNAMIC;
+					goal = i === startArg ? EXPR : VALUE;
+					token = goal === VALUE ? 'value' : '(';
+				} else if (token === 'import' && code[next] === '.') {
+					i = next + 1;
+					if (readIdentifier() !== 'meta') fail('期望 import.meta', at);
+					nodes.push({type: 'importMeta', start: at, end: i});
+					goal = VALUE;
+					token = 'value';
+				} else if (depth) {
+					if (!'(:=;},'.includes(code[next]) && !(stack[depth - 1] === CLASS && HAS_LINE.test(code.slice(i, next)))) fail('非顶层的 import/export 语句', at);
+					goal = VALUE;
+				} else {
+					if (pending) fail('无法确定上一条 export 的结束位置', at);
+					const node = token === 'import' ? parseImport(at) : parseExport(at);
+					if (!node) fail('无法解析模块声明', at);
+					nodes.push(node);
+					if (node.declaration) pending = node;
+					token = node.declaration ?? ';';
+					goal = EXPR;
+				}
+			} else {
+				if (pending && !depth && (token === 'class' || token === 'function')) bodies++;
+				if (prev === 'class' && token !== 'extends') token = ':className';
+				if (token === 'var' || token === 'let') variables[depth] = true;
+				bareBinding = prev === ',' && variables[depth] ? 2 : prev === 'var' || prev === 'let';
+				if (token === 'of' && prev !== 'let' && stack[depth - 1] === FOR && goal !== EXPR) {
+					stack[depth - 1] = HEAD;
+					goal = EXPR;
+				}
+				else if (!newline && (prev === 'break' || prev === 'continue')) goal = UNKNOWN;
+				else goal = token !== 'id' && BEFORE_EXPR.test(token) ? EXPR : VALUE;
+				if (prev === 'for' && token === 'await') token = 'for';
+			}
+		} else if (mask & DIGIT || c === 46 && traits[code.charCodeAt(i + 1)] & DIGIT) {
+			NUMBER.lastIndex = i;
+			if (!NUMBER.test(code)) fail('无法识别数字');
+			i = NUMBER.lastIndex;
+			token = 'value';
+			goal = VALUE;
+		} else {
+			token = code[i++];
+			if (binding && (c === 123 || c === 91)) {
+				pending.uncertain = 'd';
+				binding = false;
+			}
+			switch (c) {
+				case 39: case 34:
+					i = matchString(c, at);
+					goal = VALUE;
+					break;
+				case 96: token = template(at); break;
+				case 47:
+					if (goal === UNKNOWN) fail('无法判定正则字面量或除法', at);
+					if (goal === EXPR) {
+						i = regexpEnd(at);
+						goal = VALUE;
+						token = 'value';
+					} else goal = EXPR;
+					break;
+				case 40:
+					stack[depth++] = prev === 'for' ? FOR : CONTROL.test(prev) ? HEAD : 41;
+					goal = EXPR;
+					break;
+				case 91:
+					stack[depth++] = 93;
+					goal = EXPR;
+					break;
+				case 123:
+					if (bodies && !depth && prev === 'extends') bodies++;
+					stack[depth++] = prev === 'class' || prev === ':className' ? CLASS :
+						prev === '=' || prev === '(' || prev === '[' || prev === ',' || prev === '${' || prev === '...' || prev === 'extends' ? OBJECT :
+						prev === ':head' || prev === 'else' || prev === 'do' || prev === 'try' || prev === 'finally' || prev === 'catch' || prev === ';' || !prev ? BLOCK : 125;
+					goal = EXPR;
+					break;
+				case 41: case 93: case 125: {
+					if (variables[depth]) variables[depth] = false;
+					const top = stack[--depth];
+					if (top !== c && CLOSE[top] !== c) fail('括号不匹配', at);
+					goal = VALUE;
+					if (top === HEAD || top === FOR) {
+						token = ':head';
+						goal = EXPR;
+					} else if (top === DYNAMIC) {
+						const {node, heritage} = dynamic.pop();
+						const next = nextToken(i);
+						const body = stack[depth - 1];
+						const method = code[next] === '{' && !heritage && node.source === null &&
+							(body === OBJECT || body === CLASS || !HAS_LINE.test(code.slice(i, next)));
+						if (!method) nodes.push(endNode(node, i));
+					} else if (top === SUBST) token = template(at);
+					else if (c === 125) {
+						if (!depth && bodies) {
+							if (--bodies === 0 && declarationBody) {
+								finish(endStmt());
+								goal = EXPR;
+								token = ';';
 							}
-						}
+						} else goal = top === BLOCK ? EXPR : top === OBJECT ? VALUE : UNKNOWN;
 					}
-
 					break;
 				}
-			}
+				case 59:
+					if (!depth && pending) finish(i);
+					variables[depth] = false;
+					if (stack[depth - 1] === FOR) stack[depth - 1] = HEAD;
+					goal = EXPR;
+					break;
+				case 44:
+					if (!depth && pending) binding = VAR.test(pending.declaration);
+					goal = EXPR;
+					break;
+				case 43: case 45:
+					if (code[i] === token) {
+						i++;
+						if (newline) goal = EXPR;
+					} else goal = EXPR;
+					break;
+				case 46:
+					if (code.startsWith('..', i)) { i += 2; token = '...'; }
+					goal = EXPR;
+					break;
 
-			if (pendExport) {
-				lastInterested = gapEnd;
-				if (pendForVarDecl) {
-					pendForVarDecl = false;
-					const name = readIdentifier();
-					i = gapEnd;
-					if (name === null) pendExport.uncertain = 'd';
-					else pendExport.names.push(name);
-				}
-			}
-		}
-		if (match === null) break;
-
-		let stop = match[0];
-		i = at + stop.length;
-
-		outer:
-		switch (stop) {
-			// 注释
-			case '//': {
-				const end = code.indexOf('\n', at);
-				i = end < 0 ? length : end;
-			}
-			continue;
-			case '/*': {
-				const end = code.indexOf('*/', at+2);
-				if (end < 0) fail('未闭合的块注释', at);
-				i = end + 2;
-			}
-			continue;
-
-			// 字符串
-			case '"':
-			case "'":
-				i = matchString(code.charCodeAt(at), at);
-			break;
-
-			// 模板
-			case '`':
-				if (tpl.at(-1) === 0) {
-					tpl.pop(); // 模板字符串结束
-					tail = '`';
-					if (pendExport) lastInterested = i;
-				} else {
-					tpl.push(0);
-				}
-				updateStop();
-			continue;
-			case '\\': i = at + 2; continue;
-			case '${':
-				tpl.push(++depth);
-				updateStop();
-				tail = '(';
-			continue;
-
-			// 正则和除号
-			case '/':
-				if (endsOperand(tail, tailBefore)) {
-					tail = '/';
-				} else {
-					let j = at + 1;
-					let inCharacterClass = false;
-					for (;; j++) {
-						if (j >= code.length) fail('未闭合的正则字面量', at);
-						const c = code.charCodeAt(j);
-						if (c === 92/* \ */) { j++; continue; }
-						if (inCharacterClass) {
-							if (c === 93/* ] */) inCharacterClass = false;
-							continue;
-						}
-						if (c === 91/* [ */) { inCharacterClass = true; continue; }
-						if (c === 47/* / */) break;
-
-						// whitespace
-						if (c === 10 || c === 13 || c === 0x2028 || c === 0x2029) break outer;
-					}
-
-					// 其实跳不跳无所谓吧？
-					i = j+1;
-					while(CHAR_TRAITS[code.charCodeAt(i)] & REGEXP_FLAGS_ID) i++;
-					stop = ')';
-				}
-			break;
-
-			// ASI
-			case ';':
-				if (pendExport && !depth) finishStmt(at + 1);
-				else tail = ';';
-			continue;
-			case '\n':
-				if (pendExport && !depth) {
-					const next = nextToken(at + 1);
-					if (!(CHAR_TRAITS[code.charCodeAt(next)] & CONTINUES_ID)
-						&& !(pendForFunctionBody && code[next] === '{')
-						&& endsOperand(tail, tailBefore)
-					)
-						finishStmt(lastInterested);
-				}
-			continue;
-
-			// export const ...
-			case ',':
-				if (pendExport && !depth) pendForVarDecl = VAR.test(pendExport.declaration);
-			break;
-
-			// 括号
-			case '(':
-			case '[':
-			case '{':
-				if (pendExport && pendForVarDecl && !depth) {
-					pendExport.uncertain = 'd';
-					pendForVarDecl = false;
-				}
-				depth++;
-				break;
-			case ')':
-			case ']': {
-				if (depth) depth--;
-
-				// import(...) 结束
-				const sup = dynStack.at(-1);
-				if (sup && depth < sup[1]) {
-					const dyn = dynStack.pop()[0];
-					const next = nextToken(i);
-
-					if (sup[2] || code[next] !== '{' || code.slice(i, next).includes('\n'))
-						nodes.push(endNode(dyn, i));
-					updateStop();
-				}
-			}
-			break;
-			case '}':
-				// 模板插值
-				if (tpl.at(-1) === depth) {
-					depth--;
-					tpl.pop();
-					updateStop();
-					continue;
-				}
-
-				if (depth) depth--;
-				if (pendExport && pendForFunctionBody && !depth) {
-					const next = nextToken(i);
-					if (code[next] === '{' && pendExport.declaration === 'class') {
-						pendExport.uncertain = 'e';
-					}
-					if (code[next] === ';') i = next + 1;
-					finishStmt(i);
-					continue;
-				}
-			break;
-
-			// import / export
-			default: {
-				// \b 只处理ASCII字符，用零宽断言又影响性能，先这样
-				if (puncOrWord(code, at - 1) || puncOrWord(code, at + stop.length)) {
-					tail = stop;
-					continue;
-				}
-
-				const tailLen = tail.length - 1;
-				let dots = 0;
-				while (dots <= tailLen && tail.charCodeAt(tailLen - dots) === 46/* . */) dots++;
-
-				if (tail[tailLen] === '#' || (dots > 0 && dots < 3 && !(tailBefore >= '0' && tailBefore <= '9' && tailLinebreak))) {
-					i = at + 6;
-					tail = stop;
-					lastInterested = i;
-					continue;
-				}
-
-				let node;
-				if (stop === 'import') {
-					const w1 = nextToken(i);
-
-					if (code[w1] === '(') {
-						i = w1 + 1;
-						const dyn = {
-							type: 'importDynamic',
-							start: at,
-							source: readString(),
-							sourceEnd: i
-						};
-						dynStack.push([dyn, ++depth, tail === 'extends' || pendForClassInherit]);
-						tail = '(';
-						updateStop();
-						continue;
-					}
-
-					if (code[w1] === '.') {
-						i = w1 + 1;
-						if (readIdentifier() === 'meta') {
-							nodes.push(endNode({type: 'importMeta', start: at}, i));
-							tail = ')';
-							if (pendExport) lastInterested = i;
-							continue;
-						}
-						i = at + 6;
-						tail = stop;
-						lastInterested = i;
-						continue;
-					}
-
-					node = parseImport(at);
-				} else {
-					node = parseExport(at);
-				}
-
-				if (!node) {
-					tail = stop;
-					lastInterested = i;
-					continue;
-				}
-
-				if (depth) fail('非顶层的 import/export 语句 (也可能是实现问题)', at);
-
-				nodes.push(node);
-
-				if (node.statementEnd === undefined && stop === 'export') {
-					pendExport = node; // 等ASI
-					pendForVarDecl = VAR.test(node.declaration);
-					pendForFunctionBody = !pendForVarDecl && node.declaration !== 'default';
-					lastInterested = i;
-					tail = '';
-					updateStop();
-					continue;
-				}
-
-				i = node.statementEnd ?? node.end;
-				stop = ';';
+				default: goal = EXPR;
 			}
 		}
-
-		tail = stop;
-		lastInterested = i;
+		prev = token;
+		lastEnd = i;
 	}
-	//endregion
-
-	if (tpl.length) fail('未闭合的模板字面量');
-	if (dynStack.length) fail('未闭合的 import()', dynStack.at(-1)[0].start);
-	if (pendExport) finishStmt(lastInterested);
-
+	if (depth) fail('未闭合的括号或模板插值', length);
+	if (pending) finish(lastEnd);
 	return nodes;
 }
 
@@ -668,7 +534,7 @@ export const isIdentifierName = name => IDENTIFIER1.test(name);
  *
  * @param {string} code 原始源码
  * @param {Iterable<{start: number, end: number, text?: string|null}>} edits
- *   顺序任意；`replacement` 为 null/undefined 的项跳过
+ *   顺序任意；`text` 为 null/undefined 的项跳过
  * @returns {string}
  * @throws {TypeError} `start`/`end` 不是整数
  * @throws {RangeError} 区间越界或重叠（重叠还硬拼只会悄悄生成一堆垃圾）

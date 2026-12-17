@@ -36,7 +36,7 @@ function bundleModule(path, code, main) {
 	// #! 放进函数体里是非法的，直接扔掉
 	if (code.startsWith('#!')) {
 		const hashbangEnd = code.indexOf('\n');
-		edits.push({start: 0, end: hashbangEnd < 0 ? code.length : hashbangEnd, replacement: ''});
+		edits.push({start: 0, end: hashbangEnd < 0 ? code.length : hashbangEnd, text: ''});
 	}
 
 	/**
@@ -123,7 +123,7 @@ function bundleModule(path, code, main) {
 			const name = node.names[0];
 			// export default function f() {} / class C {}：声明留着，语句后面补一句
 			if (name) {
-				append(`\nexports.default = ${name};`);
+				append(`;exports.default = ${name};`);
 				return '';
 			}
 			// export default 42 / function () {}：直接把值赋过去
@@ -135,7 +135,7 @@ function bundleModule(path, code, main) {
 		if (node.uncertain) throw new ESMParseError('不支持的语法', code, node.start);
 
 		if (decl === 'var' || decl === 'let' || decl === 'const') {
-			append('\n' + node.names.map(name => decl === 'const'
+			append(';' + node.names.map(name => decl === 'const'
 				? `exports${prop(name)} = ${name};`
 				// let / var 是活的，用 getter 读
 				: `Object.defineProperty(exports, ${quote(name)}, {get: () => ${name}});`
@@ -145,7 +145,7 @@ function bundleModule(path, code, main) {
 
 		// export function / class / async function
 		const name = node.names[0];
-		if (name) append(`\nexports${prop(name)} = ${name};`);
+		if (name) append(`;exports${prop(name)} = ${name};`);
 		return '';
 	};
 
@@ -159,7 +159,7 @@ function bundleModule(path, code, main) {
 				edits.push({start: node.start, end: node.end, text: transformExport(node)});
 			break;
 			case 'importMeta':
-				metaUsed = `const __meta = {url: "file:///" + __moduleId, main: ${!!main}};\n`;
+				metaUsed = `const __meta = {url: "file:///" + __moduleId, main: ${!!main}};`;
 				edits.push({start: node.start, end: node.end, text: '__meta'});
 			break;
 			case 'importDynamic':
@@ -168,9 +168,19 @@ function bundleModule(path, code, main) {
 		}
 	}
 
+	// Preserve source line numbers when an import/export spans multiple lines.
+	for (const edit of edits) {
+		const breaks = code.slice(edit.start, edit.end).match(/\n/g);
+		if (breaks) edit.text += '\n'.repeat(breaks.length);
+	}
 	let out = applyEdits(code, edits);
-	if (path && /\.cjs(\?|$)/i.test(path)) out = `const module = {exports};`+out+"\n;Object.assign(exports,module.exports)";
-	return `const __moduleId=${quote(path || 'inlineModule')};\n`+metaUsed+out;
+	let header = `const __moduleId=${quote(path || 'REPL')};` + metaUsed;
+	if (path && /\.cjs(\?|$)/i.test(path)) {
+		header += 'const module = {exports};';
+		out += '\n;Object.assign(exports,module.exports)';
+	}
+	// Keep all declarations on one line; see worker/source.js.
+	return header + '\n' + out;
 }
 //endregion
 
@@ -203,6 +213,7 @@ export function createWorker(rpcHandler, logHandler, name) {
 	});
 
 	worker.onmessage = ({data}) => {
+		if ('_' in data) return rpcHandler('user', data);
 		if ('log' in data) return logHandler(data.log);
 		const exit = data.exit;
 		if (exit != null) return onError(`process.exit(${exit})`);
@@ -332,6 +343,9 @@ export function createSandbox(
 		initialize,
 		loadModule,
 		execute,
-		destroy
+		destroy,
+		rpc(type, message) {
+
+		}
 	};
 }

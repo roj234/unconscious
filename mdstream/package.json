@@ -1,6 +1,6 @@
 {
   "name": "@roj234/mdstream",
-  "version": "1.2.5",
+  "version": "2.0.0",
   "description": "Fast incremental Markdown renderer for streaming LLM output.",
   "type": "module",
   "exports": {
@@ -10,11 +10,19 @@
     }
   },
   "license": "BSD-3-Clause",
+  "files": [
+    "*.js",
+    "types/"
+  ],
   "keywords": [
     "markdown",
     "incremental",
     "stream",
     "parser",
     "render"
-  ]
+  ],
+  "scripts": {
+    "test:all": "node --test",
+    "test": "node --test test/html.test.js test/stream.test.js"
+  }
 }

@@ -51,7 +51,7 @@ export class NestedMap {
 
 	has(keys) {
 		const node = this.getChildren(keys);
-		return node && node.v !== EMPTY;
+		return node !== undefined && node.v !== EMPTY;
 	}
 
 	getChildren(keys) {
@@ -128,6 +128,7 @@ export class NestedMap {
 	 */
 	*[Symbol.iterator]() {
 		const root = this.#root;
+		if (root.v !== EMPTY) yield [[], root.v];
 		if (root.c === null) return;
 
 		const path = [];

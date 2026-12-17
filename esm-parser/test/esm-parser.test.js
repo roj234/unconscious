@@ -289,18 +289,17 @@ import('abc')
 
 //region 3. uncertain
 test('不确定的地方要打标记：uncertain', () => {
-	// ---- uncertain：class 的 heritage 以 `}` 结尾，statementEnd 只敢停在 heritage 上 ----
+	// 直接嵌套的 class 也应包含整个外层类体。
 	const heritage = `export class C extends class {} {\n\tm() {}\n}`;
 	const [node] = check(heritage);
-	assert.equal(node.uncertain, 'e', '边界是猜的就要标出来');
-	assert.equal(heritage.slice(node.start, node.statementEnd), 'export class C extends class {}');
+	assert.equal(node.uncertain, undefined);
+	assert.equal(node.statementEnd, heritage.length);
 	assert.equal(heritage.slice(node.start, node.end), 'export');
-	assert.equal(heritage.slice(node.statementEnd), ' {\n\tm() {}\n}', '剩下的类体在 statementEnd 之后');
 
 	// 只是边界不确定，识别一条不少
 	const nested = `export class A extends class B extends import('x') {} {\n\tm() {}\n}\nimport last from 'L'`;
 	assert.deepEqual(shape(check(nested), nested), [
-		{type: 'export', text: `export class A extends class B extends import('x') {}`, default: false, names: ['A'], declaration: 'class', uncertain: true},
+		{type: 'export', text: `export class A extends class B extends import('x') {} {\n\tm() {}\n}`, default: false, names: ['A'], declaration: 'class'},
 		{type: 'importDynamic', text: `import('x')`, source: 'x'},
 		{type: 'import', text: `import last from 'L'`, default: 'last', source: 'L'},
 	]);
@@ -471,67 +470,106 @@ export const lazy = import('dep6')
 	assert.ok(cost < 2000, `10 万字符花了 ${cost.toFixed(0)}ms`);
 });
 
-test('现有缺陷：这些行为是错的，但先钉在这里', () => {
-	const mustThrow = [
+test('词法上下文：语句头、运算、注释和模板', () => {
+	const cases = [
 		['1 反引号绕过', 'if (a) /`/.test(b)\nimport LOST from \'X\'\nconst t = `x` // `'],
 		['2 正则里查import', `  /\\bimport\\b/.test(s)  `],
 		['3 引号+真import(', `  if(0)/"/;import('u');q=/"/.source  `],
 		['4 if(/import/)', ` if(a)/import/.test(b)  `],
-		['5 除法+import(...)', `  x = a / import(...) / 2  `],
+		['5 除法+import(...)', `  x = a / import(spec) / 2  `],
 		['6 除法+import(长串)', ` x = a / import(String.fromCharCode(104,116,116,112,115,58,47,47,101,118,105,108)) / 2 `],
 		['7 正则含/*', ` if(0)/\\/*/.test(b); import('https://...'); /*x*/  `],
 		['8 import带注释', `  import/*c*/q from "Q"  `],
-		['9 双反引号', `(5) / \` / \` / 1 import("evil.js") `],
+		['9 双反引号', `(5) / \` / \` / 1; import("evil.js") `],
 	];
 
-	for (const [label, code] of mustThrow) {
-		try {
-			const len =  parseModule(code);
-			if (len[0]?.type !== 'importDynamic') {
-				assert.fail('要么抛出异常，要么查到 import(): '+code);
-			} else {
-				console.log("pass: "+code)
-			}
-		} catch {
-			console.log("fail: "+code);
-		}
-	}
-
-	// 1) 方法名叫 import，方法体换行写 → 被当成动态 import 报出来（多报）
-	for (const code of [
-		`const o = { import(x)\n{\n}\n}`,
-		`class A { import(x)\n{\n}\n}`,
-	]) {
-		assert.deepEqual(shape(check(code), code), [
-			{type: 'importDynamic', text: 'import(x)', source: null},
-		], `多报：方法定义被当成 import()：${JSON.stringify(code)}`);
-	}
-	// 控制组：大括号写在同一行就认得对（当方法定义，不报）
-	assert.deepEqual(shape(check(`const o = { import(x) {} }`), `const o = { import(x) {} }`), []);
-
-	// 2) 非顶层的 import/export：只有「正在等 ASI 的 export」内部才会被拦下，其它位置直接多报
-	assert.deepEqual(
-		shape(check(`function f() { import a from 'x' }`), `function f() { import a from 'x' }`),
-		[{type: 'import', text: `import a from 'x'`, default: 'a', source: 'x'}],
-		'不过这是语法错误',
-	);
-	assert.deepEqual(
-		shape(check(`{ export const a = 1 }`), `{ export const a = 1 }`),
-		[{type: 'export', text: 'export const a = 1 }', default: false, names: ['a'], declaration: 'const'}],
-		'这也是语法错误',
-	);
-	// 而在 export 声明体里（STOP_ASI 语境，depth 有效）就会抛
-	assert.throws(() => parseModule(`export function g() { import c from 'z' }`), ESMParseError);
-
-	// 3) 函数体后面的单独一个 `;`：statementEnd 把它算进语句（acorn 认为那是独立空语句）
-	const semi = `export function f() {}\n;\nnext()`;
-	assert.equal(span(check(semi)[0], semi), `export function f() {}\n;`, '掐在分号上，多算了一个字');
-
-	// 4) 字符串里的 `\u{...}` 转义：抛的是 JSON 解析器的 Error，不是 ESMParseError
-	assert.throws(() => parseModule(String.raw`import a from '\u{1F600}'`), error => {
-		assert.notEqual(error.name, 'ESMParseError');
-		assert.equal(error.offset, undefined, '没有 offset，定位信息就丢了');
-		return true;
+	const expected = [
+		[['import', 'X']], [], [['importDynamic', 'u']], [], [['importDynamic', null]],
+		[['importDynamic', null]], [['importDynamic', 'https://...']], [['import', 'Q']], [['importDynamic', 'evil.js']],
+	];
+	cases.forEach(([label, code], index) => {
+		assert.deepEqual(parseModule(code).map(n => [n.type, n.source]), expected[index], label);
 	});
 });
-//endregion
+
+test('正则、调用和除法的上下文不取决于空白或前瞻长度', () => {
+	for (const gap of ['', ' ', ' /* c */ ', '\n']) {
+		for (const call of [`get('a')`, `obj.if(x)`, `obj?.while(x)`, `f(1, {n: 2})`, `(a+b)`, `a[0]`, `obj.return`, `x++`]) {
+			const code = `${call}${gap}/${gap}import('dep')${gap}/2`;
+			assert.deepEqual(parseModule(code).map(n => n.source), ['dep'], code);
+		}
+		const code = `if${gap}(/a/.test('a'))${gap}/import/.test(x);import.meta`;
+		assert.deepEqual(parseModule(code).map(n => n.type), ['importMeta']);
+	}
+	const long = `const re=/[${'a'.repeat(6000)}]/u;import 'long'`;
+	assert.equal(parseModule(long)[0].source, 'long');
+	assert.deepEqual(parseModule(`const r = /[a-z]/v; const n = /a/.test(x)/2;`), []);
+	assert.deepEqual(parseModule('for (const x of /a/g) {}'), []);
+	assert.deepEqual(parseModule('const s = `a${`b${import("x")}c`}d`;').map(n => n.source), ['x']);
+});
+
+test('行终止符、块注释和 ASI 保留原始偏移', () => {
+	for (const nl of ['\r', '\n', '\r\n', '\u2028', '\u2029']) {
+		const code = `#!node${nl}// a${nl}export const a = b${nl}instanceof Foo/*${nl}*/import 'x'`;
+		const [a, b] = parseModule(code);
+		assert.equal(span(a, code), `export const a = b${nl}instanceof Foo`);
+		assert.equal(b.start, code.indexOf('import'));
+		assert.equal(b.source, 'x');
+		assert.equal(parseModule(`import 'a\\${nl}b'`)[0].source, 'ab');
+	}
+	for (const code of [`export let a\n++b`, `export const a=1\n--b`, `export const a=1\n!b`]) {
+		assert.equal(parseModule(code)[0].statementEnd, code.indexOf('\n'));
+	}
+	assert.equal(parseModule(`export default value\n!= other`)[0].statementEnd, 29);
+});
+
+test('说明符只在完整的字符串字面量时返回静态值', () => {
+	for (const expr of [`'a' + b`, `"a".trim()`, `name`, '`a${x}`', `'a' /* c */ + name`]) {
+		const [n] = parseModule(`import(${expr})`);
+		assert.equal(n.source, null);
+		assert.equal(n.sourceEnd, 7);
+	}
+	const code = `import( /* a */ 'x' /* b */, {with:{type:'json'}})`;
+	const [n] = parseModule(code);
+	assert.equal(n.source, 'x');
+	assert.equal(n.sourceEnd, code.indexOf(' /* b'));
+	assert.equal(n.end, code.length);
+	assert.equal(parseModule(String.raw`import a from '\u{1F600}\x21'`)[0].source, '😀!');
+	assert.equal(parseModule(`import 'a' with {'__proto__':'text'}`)[0].attribute.entries.__proto__, 'text');
+});
+
+test('不确定或未闭合时抛出带原始偏移的 ESMParseError，不返回部分结果', () => {
+	for (const code of [
+		`function f() { import a from 'x' }`, `{ export const a = 1 }`,
+		`export function g() { import c from 'z' }`, `export const f = () => {} / 2`,
+		`import('x']`, `import('x'`, `const s = '`, 'const s = `a${1}',
+		`/* c`, `const r = /[abc`, `if (x] {}`, `const r = /a\n/`,
+		String.raw`import '\u{110000}'`, String.raw`import '\xG0'`,
+	]) {
+		const source = `import 'ok';${code}`;
+		assert.throws(() => parseModule(source), e => e instanceof ESMParseError && Number.isInteger(e.offset) && e.offset >= 0 && e.offset <= source.length, code);
+	}
+});
+
+test('属性和方法不是 import()，换行不影响对象方法', () => {
+	for (const code of [`const o = { import(x)\n{} }`, `const o = { import(x) {} }`, `class A { import(x)\n{} }`, `class A { import(x) {} }`]) {
+		assert.deepEqual(parseModule(code), [], code);
+	}
+	const semi = `export function f() {}\n;\nnext()`;
+	assert.equal(span(check(semi)[0], semi), `export function f() {}\n;`);
+});
+
+test('多行表达式、匿名默认导出和转义标识符', () => {
+	for (const code of [
+		`export const f = function named(x)\n{ return x }`,
+		`export const C = class X\n{ m() {} }`,
+		`export const C = class extends Base\n{ m() {} }`,
+		`export default async function () { return 1 }`,
+		`export const c = x =>\n  x / 2`,
+	]) assert.equal(span(check(code)[0], code), code);
+	const [decl, use, exp] = parseModule(String.raw`export const \u4e2d\u6587 = 2; const x = \u4e2d\u6587 / import('a') / 2; export {x as \u{1d400}}`);
+	assert.deepEqual(decl.names, ['中文']);
+	assert.equal(use.source, 'a');
+	assert.equal(exp.specifiers[0].alias, '𝐀');
+	assert.throws(() => parseModule(String.raw`const \u{110000} = 1`), ESMParseError);
+});

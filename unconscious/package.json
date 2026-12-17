@@ -6,6 +6,7 @@
 	"author": "Roj234",
 	"license": "BSD-3-Clause",
 	"scripts": {
+		"test": "node --test test/*.test.mjs",
 		"example": "vite example",
 		"postinstall": "node Injector.js"
 	},

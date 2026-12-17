@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>mdstream · Markdown 预览</title>
+<style>
+  * { box-sizing: border-box }
+  body { max-width: 1120px; margin: auto; padding: 4vw; font: 16px/1.65 system-ui; color: #183841; background: #f4f7f6 }
+  header, main { display: flex; gap: 1rem; flex-wrap: wrap }
+  header { align-items: center; justify-content: space-between }
+  main > * { flex: 1 1 320px; min-width: 0 }
+  textarea, article, details { background: white; border: 1px solid #cadbd6; border-radius: 8px; padding: 1rem }
+  textarea { width: 100%; font: 15px/1.7 monospace; resize: vertical }
+  article, textarea { min-height: 52vh; margin-top: .5rem; overflow-wrap: anywhere }
+  article > :first-child { margin-top: 0 }
+  details { margin-top: 1rem }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #eff5f3; padding: 1rem }
+  summary { cursor: pointer }
+  td, th { border-bottom: 1px solid #cadbd6; padding: .3rem 1rem }
+</style>
+<header><h1>mdstream</h1><label><input type="checkbox" id="breaks"> 保留换行</label></header>
+<main>
+  <label>Markdown<textarea id="source" spellcheck="false"># 流式 Markdown
+
+这就是**“我得到吨”**与商业**“比比拉布”**的典型差异。
+
+- [x] 渲染 HTML
+- [x] 增量解析
+
+名称 | 内容
+:--- | ---:
+| 代码 | `a|b`
+公式 | $x|y$ |
+
+```js
+parser.update(fullText);
+parser.end();
+```</textarea></label>
+  <section>预览<article id="preview"></article></section>
+</main>
+<details open><summary>HTML 源码</summary><pre id="result"></pre></details>
+<script type="module">
+	import {renderHtml} from './html.js';
+
+	const input = document.querySelector('#source');
+  const breaks = document.querySelector('#breaks');
+  function update() {
+    const html = renderHtml(input.value, { preserveLineBreaks: breaks.checked, indentedCodeBlocks: true });
+    document.querySelector('#preview').innerHTML = html;
+    document.querySelector('#result').textContent = html;
+  }
+  input.oninput = breaks.onchange = update;
+  update();
+</script>
+</html>

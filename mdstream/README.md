@@ -1,98 +1,109 @@
 # mdstream - Fast incremental renderer for LLMs' markdown
-- upstream(已停更15个月): https://github.com/thetarnav/streaming-markdown
-  - 有些后悔我没有从零开始，但是我已经覆水难收
-  - 这个项目我不建议你去参考，又是一个可怜人，把JavaScript当成面向过程的C来写，甚至在switch里面用单引号
-  - 但是我还是改下来了，还好我会点C
+
+> v2.0 版本已全面重写，抛弃了原先过度复杂且非完全原创的状态机架构；代码更少，更快，更简洁！
+
+基于状态机、贪婪匹配和回退的真流式 markdown 解析器，特别适用于处理 LLM 输出
+本介绍不赘述常规 markdown 解析器应有的优缺点，只写差异。
 
 ## 优点
+- **乐观渲染**：传统全量解析在语法正确（闭合）时发生布局抖动，mdstream 在语法预测错误时发生抖动。
 - **允许对用户消息关闭折叠换行**  
   -  不需要恼人的两个空格了
-- **真正的增量渲染** - 尽管公式和语法高亮不是
-  - 我对它们使用 morphdom
+- **真正的增量渲染** - 尽管公式和语法高亮不是（但*可以*是）
 - **正确加粗/斜体下面的字符串**，它们经常出现在LLM的中文回复中
   - 这就是**“我得到吨”**与商业**“比比拉布”**的典型差异。
   - 这就是*开源“我得到吨”*与**商业“比比拉布”**的典型差异。
   - 目前没有常见（我能找到）的解析库支持，因为不符合所谓的`CommonMark规范`
-- **100% 抗 XSS 攻击**
-  - 我实现了 XML Tokenizer，不需要额外的 HTML Sanitizer 就能限制允许的标签和属性
-- **100% 抗 ReDoS 攻击**
-  - 正则表达式唯一的用途是匹配同类字符，如 `/\p{P}/u`
-  - 剩余部分均为人类勉强能维护的复杂状态机
-- **体积小巧**
-  - 打包后体积比 marked 小30KB左右
+- **HTML 默认作为文本**，可以按标签授权。自定义渲染器负责筛选属性和 URL。
+- **按上下文处理转义**。普通文本支持反斜杠转义 ASCII 标点，行内代码和围栏代码保持原文，公式和 HTML 属性各自处理反斜杠。
 
-### 修复 upstream 的 bug
-- 不再使用定长数组，虽然原有的24容量大概也永远不会溢出
-- 修复了LaTex表达式解析和美元符号或非标准格式冲突的corner case
-  - 例如：苹果卖 $100, 但是橘子卖 $200
-- 修复部分行内代码块解析错乱的问题
-  - `\n ```abc `
-  - `` x ``
-  - ` ` (仍然有问题：空格被trim了)
-- 但不包括这些本身就不是那么合法的？
-  - ``a` (显示为 &lt;code&gt;a&#96;&lt;/code&gt;)
-  - `` (大问题)
-- 修复了image没有title的问题
-- 支持开关折叠换行
--  _这种斜体_ 必须left prefix, right postfix是空白，而left postfix和right prefix不是
-- 支持token(递归)回退，允许撤回最终被发现是错误的贪婪匹配，例如
-  - 正则表达式而不是链接/图片： /[abc](/
-- 很多改动，修复了大量边缘情况，比如表格末尾有空格时直接解析失败等
-  - 大概是提PR都不会被接受的程度，因为我已经改过它四分之一的代码了
-  - 我不会提，我受过了很多那些傻逼作者要求review，要求拆成小commit了
-
-### 增加的新功能
-- 比起原项目额外支持的特性如下
-  - 表格对齐（以及嵌套列表项）
-
-    ```
-    emb ode
-    ```
-
-  | Left Align | Center Align | Right Align |
-    |:---|:---:|---:|
-  | Text 1 | Text 2 | Text 3 |
-  | Text A | Text B | Text C |
-
-  > 列表嵌套目前还有一些bug，不过至少**部分支持**了
-> 表格对齐完全支持
->> aaaa
-> > > bbbb
-
-- 自定义代码块渲染器
-  - 貌似不在这个项目里，反正可以实现
-
-- HTML 标记 (需要手动传入 allowedTags 并在 renderer 中自行处理 attributes 的赋值)
+## 优点（仅保证在2026年12月17日版本成立）：
+- **无 ReDoS 风险**：虽然使用了诸多正则表达式，但它们在最坏输入下都是线性时间。而状态机主体也有一定限制避免过度回溯
+- **小**：minified size（未gzip）仅 17KB
+- **快**：哪怕是全量解析，也比 marked / markdown-it 快 40% 左右（要大文档），更不用说增量解析了
 
 ## 缺点
 - 针对LLM会生成而人类不一定会写的markdown格式优化
-- 不支持CommonMark规范
-- 没有生成HTML字符串的默认渲染器实现
-- 没有文档
+- 不支持部分CommonMark*规范*，甚至不支持LLM很少使用的某些markdown*语法*
+- - 复杂的交错强调、松散列表和 HTML 块仍与 CommonMark 有差异。
+  - 你能看到的差异主要在于 List、Setext 和 Link/Ref
 
-### 不支持部分markdown特性（LLM基本上不会用）
+### 例如
 - - 单行嵌套列表 （如这行）
 - 引用链接 [link][ref]
 
 [ref]: http://example.com
 
-### 有这么多问题我怎么还提枪上马直接把marked和markdown-it换掉了？
-- marked的作者关掉了我的PR和issue: ~~Kick UziTech's ass! How dare you close my issue as not planned?~~
-- 你行你上。我一直说，我上我真行，不是吗？恭喜你永远少了一个"爱挑事"的用户。
+## 为什么不直接使用 marked 或 markdown-it？
+
+传统 Markdown 解析器假设输入已经结束，但 LLM 的输出随时可能继续。
+
+例如，模型正在生成：
+
+```markdown
+这是一个**非常重要
+```
+
+传统解析器会显示：
+
+> 这是一个**非常重要
+
+直到模型输出闭合的 `**`，两个星号才会消失，文字突然加粗，甚至引起重新换行和布局抖动。
+
+mdstream 会直接显示：
+
+> 这是一个**非常重要**
+
+当闭合的 `**` 到达时，已经渲染的文字不需要发生任何变化。
+
+如果最终发现 Markdown 语法并不成立，解析器才会撤销错误的匹配，并局部恢复为普通文本。
+
+我们称之为**乐观增量渲染（Optimistic Incremental Rendering）**。
+
+- 不等待整个段落生成完毕。
+- 不重复解析已经提交的段落。
+- 不需要人为补全未闭合的 Markdown。
+- 正常闭合的语法无需重新构造已经显示的内容。
+- 支持撤销错误的语法预测。
+- 可以直接增量更新 DOM，而不必反复生成整篇 HTML。
+
+> marked的作者关掉了我的PR和issue: ~~Kick UziTech's ass! How dare you close my issue as not planned?~~  
+> 你行你上。我一直说，我上我真行，不是吗？恭喜你永远少了一个"爱挑事"的用户。
 
 ## 使用方法
-1. 编写一个渲染器，你可以参考[我的实现](https://github.com/roj234/ai-chat/blob/main/src/markdown/renderer.js)
-2. 参考用法：
-   ```js
-   import {createMarkdownParser} from '@roj234/mdstream';
-   const renderer = createMarkdownRenderer(container, options);
-   const parser = createMarkdownParser(renderer);
-   parser.write("# Hell");
-   parser.write("o world\n- New render");
-   parser.write("er");
-   // 生成完毕之后调用 end
-   parser.end();
-   ```
 
-## TODO
-- 实现一个简单的HTML渲染器 & index.html
+见 `html.js` 和 `index.html`，IDE可以自动更新这些文件，省得我自己维护文档
+
+- `write(chunk)` 追加**新片段**。例如 `write('abc')`、`write('de')`。
+- `end()` 结束解析器。它不能复用。
+
+example 仅为示例，未考虑性能。真实场景可参考 [DOM 渲染器](https://github.com/roj234/ai-chat/blob/main/src/markdown/renderer.js)，直接增删节点。
+
+### 选项和接口
+
+见 [类型声明](types/index.d.ts)。
+
+注意：
+
+- 未完成的节点可能被撤回，在收到`commitToken`前不要对节点执行复杂操作避免浪费计算资源。
+- 当行内嵌套达到 32 层，或大量失败候选导致同一后缀反复重放时，解析器将受影响范围内的标记作为文本处理，避免异常输入耗尽时间。
+- 如果是DOM渲染器，请做rAF节流，因为一帧内只是浪费资源。在我的电脑（13600K）上，它的速度大约是 ~10MB/s，流式不需要throttle
+
+## 预览与测试
+
+在本目录执行 `python -m http.server 8000`，访问 http://localhost:8000/ 预览 Markdown 和 HTML 源码。
+
+- `npm test` 运行项目用例，包括分块、事件协议、局部回退与中间快照。
+- `npm run test:all` 另含全部 652 个 CommonMark 0.31.2 示例。由于规范差异和未解决的问题，目前为 402 通过、171 失败、79 TODO。
+
+## 当前实现
+
+| 模块 | 职责 |
+| --- | --- |
+| [parser.js](parser.js) | 输入游标、CR/LF 分行、引用深度、列表缩进和当前块。行首确定后将新增内容交给当前块，代码围栏按写入批次发送。 |
+| [source.js](source.js) | 输入文本缓冲，避免永久持有字符串引用和ConString的合并开销。 |
+| [inline.js](inline.js) | 当前段落、标题或表格行的行内上下文。按栈顶处理字符，保留尚未确定的前缀，失败时撤销当前节点并回退。 |
+| [table.js](table.js) | 校验分隔行和表头列数，按行处理首尾管道、列数、对齐和补空。数据行只响应行内解析器在最外层发现的管道符。 |
+| [syntax.js](syntax.js) | 无状态的属性、链接目标、转义与强调边界判断。 |
+| [tokens.js](tokens.js) | 公共常量 |
+| [html.js](html.js) | 参考 HTML 渲染器，有意不导出（因为性能可能不佳）。 |

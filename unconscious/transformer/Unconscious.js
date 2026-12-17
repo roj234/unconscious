@@ -668,9 +668,9 @@ function componentHMR(componentId, path, state) {
 
 			if (isUnconsciousFunction(path, "$state")) {
 				const {arguments: args} = path.node;
-				if (args.length > 3) throw path.buildCodeFrameError('$state 最多只能有3个参数');
+				if (args.length > 1) throw path.buildCodeFrameError('$state 只接受初始值');
 
-				while (args.length < 3) args.push(undefinedLiteral());
+				if (!args.length) args.push(undefinedLiteral());
 
 				const code = babelGenerate(args[0]).code;
 				const index = counter.get(code) || 0;

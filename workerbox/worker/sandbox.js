@@ -1,4 +1,5 @@
 import {lockdown} from "./lockdown.js";
+import {moduleURL, normalizeModuleError} from './source.js';
 import {normalizePath} from "@roj234/shared/path";
 import {emulateConsole} from "./emulated-console.js";
 import {emulateFsPromises} from "./emulated-fsPromises.js";
@@ -20,7 +21,8 @@ import {parseArgs} from "@roj234/util-parseargs";
 // ===== Helper functions =====
 
 const postMessage = self.postMessage.bind(self);
-const fun = Function;
+const workerURL = self.location.href;
+const AsyncFunction = (async () => {}).constructor;
 /**
  *
  * @param {string} code
@@ -28,10 +30,12 @@ const fun = Function;
  * @returns {Function}
  */
 const createFunction = (code, name) => {
-	let fn = codeCache.get(code);
+	const source = code + '\n//# sourceURL='+moduleURL(name);
+	let fn = codeCache.get(source);
 	if (!fn) {
 		try {
-			codeCache.set(code, fn = fun('return async function '+(name ? name.replaceAll(/[^a-zA-Z]/g, '_') : 'inlineModule')+"(__onload, exports){"+code+"\n};")());
+			fn = AsyncFunction('__onload', 'exports', source);
+			codeCache.set(source, fn);
 		} catch (e) {
 			throw new SyntaxError("Module "+name+": "+e.message);
 		}
@@ -198,8 +202,9 @@ const onload = (module, owner, callback) => moduleCache.get(resolvePath(module, 
 const _eval = async ([path, code, env, argv]) => {
 	try {
 		const argvArr = process.argv;
-		argvArr[1] = path || 'inlineModule';
-		argvArr.length = 2;
+		argvArr.length = path ? 2 : 1;
+		argvArr[1] = path;
+
 		if (argv) argvArr.push(...argv);
 		if (env) {
 			const pe = process.env;
@@ -273,7 +278,7 @@ addEventListener('message', async (e) => {
 			const result = await systemFunctions[method](data.args);
 			postMessage({id, value: result});
 		} catch (e) {
-			postMessage({id, error: e});
+			postMessage({id, error: normalizeModuleError(e, workerURL)});
 		}
 	} else {
 		const pending = rpcTasks.get(id);

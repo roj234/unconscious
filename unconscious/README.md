@@ -88,7 +88,7 @@ export default function Counter() {
 - `a && b` 会被翻译成 `a ? b : null`
 - HMR 不是只应用于模块的，它处理所有JS代码，并且使用的是类似代理模块的方案（vite 自己都说不建议）
 - 因此很容易因为 stale reference 造成该整页刷新的时候没刷新。例如JS模块重载后，旧的class实例还是旧模块
-- 我从来不用深度响应，它已经被 $derived 和 $computed 部分取代，主要是它不符合这个框架整体的设计哲学，因此，它可能在未来被删除。
+- `$state(value)` 仅代理第一层。请替换第一层属性，或在嵌套修改后调用 `$update(state)`。
 - 为了实现JSX新语法，我会修改node_modules的代码，当然你可以使用pnpm，因为这些修改都是opt-in的不破坏原版功能。
 
 ## 内置功能
