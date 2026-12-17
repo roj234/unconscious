@@ -95,7 +95,7 @@ const init = ([permissions, hm, prefix]) => {
 	const removePrefix = (name) => name.startsWith(prefix) ? name.slice(prefix.length) : null;
 
 	if (permissions.includes('eval')) {
-		global.Function = fun;
+		global.Function = Function;
 		global.eval = eval;
 		global.WebAssembly = WebAssembly;
 		global.Worker = Worker;

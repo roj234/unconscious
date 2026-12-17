@@ -35,8 +35,8 @@ function render(node, parent) {
 	}
 	switch (token) {
 		case M.PARAGRAPH: return block(parent, `<p>${html}</p>`);
-		case M.ITALIC_AST: return `<em>${html}</em>`;
-		case M.STRONG_AST: return `<strong>${html}</strong>`;
+		case M.EMPHASIS: return `<em>${html}</em>`;
+		case M.STRONG: return `<strong>${html}</strong>`;
 		case M.STRIKE: return `<del>${html}</del>`;
 		case M.CODE_INLINE: return `<code>${html}</code>`;
 		case M.CODE_BLOCK:
@@ -78,7 +78,7 @@ function render(node, parent) {
 		case M.HTML_ELEMENT: {
 			const name = String(node.marker ?? '').toLowerCase();
 			if (!safeTags.has(name)) return html;
-			if (M.VOID_TAGS.has(name)) return `<${name} />`;
+			if (node.voidTags.has(name)) return `<${name} />`;
 			const href = name === 'a' && attr[M.HREF] != null ? ` href="${safeUrl(attr[M.HREF])}"` : '';
 			return `<${name}${titleAttr(attr)}${href}>${html}</${name}>`;
 		}
@@ -97,8 +97,8 @@ function append(parent, node) {
 	}
 }
 
-/** Commit only closed nodes. Removing an open frame discards its entire subtree. */
-export function createHtmlRenderer() {
+/** Keep open nodes separate from their already committed contents. */
+export function createHtmlRenderer({ voidTags = M.VOID_TAGS } = {}) {
 	// Reuse a frame per open depth; never retain a closed subtree.
 	const stack = [frame()];
 	let depth = 0;
@@ -124,6 +124,7 @@ export function createHtmlRenderer() {
 		beginToken(token, marker) {
 			const parent = stack[depth];
 			const node = stack[++depth] ??= frame();
+			node.voidTags = voidTags;
 			node.token = token;
 			node.marker = marker;
 			node.inAlt = token === M.IMAGE || parent.inAlt;
@@ -138,12 +139,22 @@ export function createHtmlRenderer() {
 			node.attr[name] = value;
 		},
 		commitToken() { pop(true); },
-		discardToken() { pop(false); }
+		discardToken(token, distance) {
+			if (distance !== undefined) {
+				const index = depth - distance;
+				const node = stack[index];
+				// Forward the committed prefix verbatim; the open descendants still own their frames.
+				stack[index - 1].html += node.html;
+				stack.copyWithin(index, index + 1, depth + 1);
+				stack[depth] = node;
+			}
+			pop(false);
+		}
 	};
 }
 
 export function renderHtml(markdown, options) {
-	const renderer = createHtmlRenderer();
+	const renderer = createHtmlRenderer(options);
 	const parser = createMarkdownParser(renderer, options);
 	parser.write(markdown);
 	parser.end();
