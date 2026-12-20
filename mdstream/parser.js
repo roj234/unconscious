@@ -113,7 +113,7 @@ class MarkdownParser {
 	/** @type {number} */
 	#quotes = 0;
 	/** @type {Container[]} */
-	#blocks = [];
+	#blocks = [{ type: T.DOCUMENT, indent: 0 }];
 	/** @type {Leaf | undefined} */
 	#leaf;
 
@@ -133,6 +133,7 @@ class MarkdownParser {
 			voidTags: options.voidTags ?? T.VOID_TAGS,
 			rawText: options.rawText ?? T.RAW_TEXT_TAGS
 		};
+		this.#renderer.beginToken(T.DOCUMENT);
 	}
 
 	/**
@@ -192,7 +193,7 @@ class MarkdownParser {
 		if (c === '<' && this.#options.allowedTags) return false;
 		// An established table does not need to wait for a non-numeric
 		// character to distinguish a row from an ordered list or a rule.
-		if (this.#leaf?.type === T.TABLE && !this.#blocks.length) {
+		if (this.#leaf?.type === T.TABLE && this.#blocks.length === 1) {
 			return !/[ \t>]/.test(c);
 		}
 		if (prefix.test(c)) return false;
@@ -275,7 +276,7 @@ class MarkdownParser {
 			}
 		}
 		// A closer also ends a list or table, but never interrupts literal content above.
-		if (text.startsWith('</') && this.#blocks.length && this.#options.allowedTags) {
+		if (text.startsWith('</') && this.#blocks.length > 1 && this.#options.allowedTags) {
 			if (!complete) return;
 			const close = /^<\/([\w:-]+)\s*>\s*/.exec(text);
 			const name = close?.[1].toLowerCase();
@@ -326,7 +327,7 @@ class MarkdownParser {
 		}
 		if (!text) return;
 		let level = this.#blocks.length;
-		while (level && width < this.#blocks[level-1].indent) level--;
+		while (level > 1 && width < this.#blocks[level-1].indent) level--;
 		if (list) return this.#listItem(level, width, text, list);
 		this.#popTo(level);
 		const indent = this.#blocks.at(-1)?.indent ?? 0;

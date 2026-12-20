@@ -1407,6 +1407,7 @@ export const $foreach = (list, renderItem, keyFunc = AS_IS, {
 	 */
 	let parent;
 	let offset = 0;
+	let firstKey;
 
 	const callback = () => {
 		const newItems = unconscious(list) || [];
@@ -1414,15 +1415,16 @@ export const $foreach = (list, renderItem, keyFunc = AS_IS, {
 		const newKeySet = new currentKeys.constructor;
 		newKeys.forEach((item) => newKeySet.set(item));
 
+		// Reordering must start at the previous first row, not the new first key's old position.
+		const first = unconscious(currentKeys.get(firstKey));
+		if (first?.parentNode === parent) offset = findChildIndex(parent, first);
+		firstKey = newKeys[0];
+
 		// 处理删除
 		for (const [key, node] of currentKeys) {
 			if (!newKeySet.has(key)) {
 				$dispose(unconscious(node));
 				currentKeys.delete(key);
-			} else {
-				if (key === newKeys[0]) {
-					offset = findChildIndex(parent, unconscious(node).previousSibling)+1;
-				}
 			}
 		}
 
@@ -1431,7 +1433,8 @@ export const $foreach = (list, renderItem, keyFunc = AS_IS, {
 			const key = newKeys[index];
 
 			let node = currentKeys.get(key);
-			if (!isReactive(node) && !node?.isConnected) {
+			// Moving a subtree can detach the parent without detaching its rows.
+			if (!isReactive(node) && node?.parentNode !== parent) {
 				// 创建新元素
 				node = renderItem(item, index);
 				if (!isReactive(node))

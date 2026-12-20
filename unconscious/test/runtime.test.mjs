@@ -126,3 +126,44 @@ test('unwatch: do not repeat cleanup for a queued update', async () => {
   await flush();
   assert.equal(cleaned, 1);
 });
+
+// Model just the parent/child operations used by $foreach. A detached subtree
+// retains its children even though every node reports isConnected === false.
+test('foreach: reuse rows while detached and keep siblings in place on reorder', async () => {
+  const { $foreach } = await import(url);
+  globalThis.Node = Element;
+  globalThis.Text = class extends Element {};
+  const parent = {
+    childNodes: [],
+    insertBefore(node, before) {
+      if (node === before) return;
+      const old = this.childNodes.indexOf(node);
+      if (old !== -1) this.childNodes.splice(old, 1);
+      this.childNodes.splice(before ? this.childNodes.indexOf(before) : this.childNodes.length, 0, node);
+      node.parentNode = node.parentElement = this;
+    },
+  };
+  let connected = true;
+  class Row extends Element {
+    constructor(key) { super(); this.key = key; }
+    get previousSibling() { return parent.childNodes[parent.childNodes.indexOf(this) - 1] ?? null; }
+    get isConnected() { return connected; }
+  }
+  const list = $state(['a', 'b']);
+  const observer = $foreach(list, key => new Row(key));
+  observer.remove = () => parent.childNodes.splice(parent.childNodes.indexOf(observer), 1);
+  parent.insertBefore(new Row('start'));
+  parent.insertBefore(observer);
+  parent.insertBefore(new Row('end'));
+  observer.connectedCallback();
+  const first = parent.childNodes[1];
+  connected = false;
+  list.push('c');
+  await flush();
+  assert.deepEqual(parent.childNodes.map(row => row.key), ['start', 'a', 'b', 'c', 'end']);
+  assert.equal(parent.childNodes[1], first);
+  connected = true;
+  list.splice(0, 3, 'c', 'a', 'b');
+  await flush();
+  assert.deepEqual(parent.childNodes.map(row => row.key), ['start', 'c', 'a', 'b', 'end']);
+});
