@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createMarkdownParser, EQUATION_INLINE, HREF, HTML_ELEMENT, LINK, PARAGRAPH} from '@roj234/mdstream';
+import {
+	createMarkdownParser,
+	EQUATION_INLINE,
+	HREF,
+	HTML_ELEMENT,
+	IMAGE,
+	LINK,
+	PARAGRAPH,
+	TABLE_ROW
+} from '@roj234/mdstream';
 import {createHtmlRenderer, renderHtml} from '../html.js';
 
 function parse(options, feed) {
@@ -10,6 +19,54 @@ function parse(options, feed) {
 	parser.end();
 	return renderer.html;
 }
+
+test('rewind: 分片撤销、重写和失败后续写', () => {
+	for (const stream of [false, true]) {
+		for (const [before, remove, after, ok] of [
+			['前文\n\n这是**重点', '**[链接](url)', '修改**', true],
+			['- Hello', ' world', '!\n- next', true],
+			['3. a\n4. **b', '**cd', 'e**\n5. f', true],
+			['- [x] 已', '完成', '修改', true],
+			['- [ ] 未', '完成', '修改', true],
+			['- ', '正文', '追加', false],
+			['# 标题', ' **未闭合[链接', '修改', true],
+			['a'.repeat(520), 'b'.repeat(499), '🐈', true],
+			['**', '原文', '新内容**', true],
+			['', '旧段落', '# 新标题', true],
+			['a\r', '###', '\nb', true],
+			['a', '\n\n段落', '追加', false],
+			['# ', '标题', '追加', false],
+			['a\n', 'bcd', '追加', true],
+			['old\r\n\r\na', 'bc\ndef', '追加', true],
+			['a\nb', 'cd\nef', '**追加**', true],
+			['a', 'b\n', '追加', true],
+			['- [x] a\n  b', 'cd', '追加\n- item', true],
+			['> a\n> b', 'cd', '追加', true],
+			['a|b\n---|---\nx', '|**y', '|z', true],
+			['a|b\n---|---\n', 'x|y|z', 'c|d', true],
+			['```js\nabc', 'def', 'g\n```', !stream],
+		]) {
+			const html = parse({ stream }, p => {
+				p.write(before);
+				for (const c of remove) p.write(c);
+				assert.equal(p.rewind(remove.length), ok);
+				p.write(after);
+			});
+			assert.equal(html, renderHtml(before + (ok ? '' : remove) + after, { stream }));
+		}
+	}
+});
+
+test('rewind: 连续撤销和参数边界', () => {
+	assert.equal(parse({ stream: true }, p => {
+		p.write('abc🐈');
+		for (const n of [-1, 1.5, NaN, Infinity, 6]) assert.equal(p.rewind(n), false);
+		for (const n of [0, 2, 1]) assert.equal(p.rewind(n), true);
+		p.write('d');
+		p.end();
+		assert.equal(p.rewind(0), false);
+	}), renderHtml('abd'));
+});
 
 function check(name, markdown, expected, options = {}) {
 	test(name, () => {
@@ -34,6 +91,34 @@ function check(name, markdown, expected, options = {}) {
 	});
 }
 
+test('链接剪枝：能确定下标时不创建节点，缺少后继字符时仍然预测', () => {
+	const renderer = createHtmlRenderer();
+	const events = [];
+	const parser = createMarkdownParser({
+		...renderer,
+		beginToken(type, marker) {
+			if (type === LINK) events.push('open');
+			renderer.beginToken(type, marker);
+		},
+		discardToken(type, depth) {
+			if (type === LINK) events.push('discard');
+			renderer.discardToken(type, depth);
+		}
+	}, { stream: true });
+	parser.write('arr[0] + arr[index]. ');
+	assert.deepEqual(events, []);
+	parser.write('arr[0]');
+	assert.deepEqual(events, ['open']);
+	parser.write('(x)');
+	parser.end();
+	assert.deepEqual(events, ['open']);
+	assert.equal(renderer.html, '<p>arr[0] + arr[index]. arr<a href="x">0</a></p>\n');
+});
+
+check('链接剪枝：嵌套下标保留外层标签', '[arr[0] + arr[1]](x)', '<p><a href="x">arr[0] + arr[1]</a></p>\n');
+check('链接剪枝：转义及代码内的右括号不结束标签', '[a\\]b`]`c](x)', '<p><a href="x">a]b<code>]</code>c</a></p>\n');
+check('链接剪枝：外层预测失败后重放', '**[0] test', '<p>**[0] test</p>\n');
+
 // 只排版已给定的期望单元格，不从输入推导列数、内容或对齐。
 function table(header, rows, align = []) {
 	function row(tag, cells) {
@@ -48,6 +133,25 @@ function table(header, rows, align = []) {
 }
 
 const header = '| A | B |\n| --- | --- |\n';
+test('已确定的非图片和表后正文不创建临时节点，未完成的图片仍预测', () => {
+	const renderer = createHtmlRenderer();
+	const opened = [];
+	const parser = createMarkdownParser({
+		...renderer,
+		beginToken(type, marker) {
+			if (type === IMAGE || type === TABLE_ROW) opened.push(type);
+			renderer.beginToken(type, marker);
+		}
+	}, { stream: true });
+	parser.write(header + '正文 ![说明]。\n');
+	assert.deepEqual(opened, [TABLE_ROW]);
+	parser.write('图 ![说明]');
+	assert.deepEqual(opened, [TABLE_ROW, IMAGE]);
+	parser.write('(url)');
+	parser.end();
+});
+
+check('非图片嵌套及外层回退', '**[图 ![说明]。](x)', '<p>**<a href="x">图 ![说明]。</a></p>\n');
 const two = (...rows) => table(['A', 'B'], rows);
 
 for (const row of ['a | b', '| a | b', 'a | b |', '| a | b |']) {
@@ -172,6 +276,28 @@ check('允许无管道的数据行时只填第一格', header + '甲\n乙 | 丙'
 	two(['甲', ''], ['乙', '丙']), { allowSingleCellRows: true });
 check('链接内的行内公式和带括号的链接目标', '[$a|b$](https://example.org/a_(b) "标题")',
 	'<p><a href="https://example.org/a_(b)" title="标题"><span class="math-inline">a|b</span></a></p>\n');
+test('美元剪枝：不创建已知会失败的公式，未确定的价格仍然预测', () => {
+	const renderer = createHtmlRenderer();
+	let opened = 0;
+	const parser = createMarkdownParser({
+		...renderer,
+		beginToken(type, marker) {
+			if (type === EQUATION_INLINE) opened++;
+			renderer.beginToken(type, marker);
+		}
+	}, { stream: true });
+	parser.write('$10 和 $20，合计 $30');
+	assert.equal(opened, 1);
+	parser.write('$。');
+	parser.end();
+	assert.equal(renderer.html, '<p>$10 和 $20，合计 <span class="math-inline">30</span>。</p>\n');
+});
+
+check('美元剪枝：保留正文格式和数字开头的公式', '价格 $10 **或** $20，公式 $2+3$',
+	'<p>价格 $10 <strong>或</strong> $20，公式 <span class="math-inline">2+3</span></p>\n');
+check('美元剪枝：右侧数字、转义与外层回退', '**标价 $10$20，公式 $10 \\$5$',
+	'<p>**标价 $10$20，公式 <span class="math-inline">10 \\$5</span></p>\n');
+
 check('中文标点之后直接接下文', '**注意：**后文', '<p><strong>注意：</strong>后文</p>\n');
 check('列表项直接以代码围栏开头', '- ```js\n  abc\n  ```\n- 下一项',
 	'<ul>\n<li>\n<pre><code class="language-js">abc\n</code></pre>\n</li>\n<li>下一项</li>\n</ul>\n');

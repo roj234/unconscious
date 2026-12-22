@@ -15,10 +15,12 @@ export class Source {
 			this.length += text.length;
 			return;
 		}
+
 		if (!this.#pages) {
 			this.#pages = this.length ? [this.#first] : [];
 			this.#first = '';
 		}
+
 		let i = 0;
 		const used = this.length % PAGE;
 		if (used) {
@@ -42,9 +44,11 @@ export class Source {
 	slice(start, end = this.length) {
 		if (!this.#pages) return this.#first.slice(start, end);
 		if (start >= end) return '';
+
 		const first = Math.floor(start / PAGE);
 		const last = Math.floor((end - 1) / PAGE);
 		if (first === last) return this.#pages[first].slice(start % PAGE, end - first * PAGE);
+
 		const parts = this.#pages.slice(first, last + 1);
 		parts[0] = parts[0].slice(start % PAGE);
 		parts[last - first] = parts[last - first].slice(0, end - last * PAGE);

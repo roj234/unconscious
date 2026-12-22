@@ -1,63 +1,98 @@
-import {existsSync, readFileSync, writeFileSync} from 'node:fs';
-import {cpus, release} from 'node:os';
-import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {createMarkdownParser} from '../index.js';
+import {createHtmlRenderer} from '../html.js';
 
-const read = file => readFileSync(new URL(file, import.meta.url), 'utf8');
-const hash = text => createHash('sha256').update(text).digest('hex');
-const file = new URL('./baseline.local.json', import.meta.url);
-const save = process.argv[2] === '--save';
-const env = { cpu: cpus()[0]?.model, os: process.platform + ' ' + release(), arch: process.arch,
-    node: process.version, suite: hash(read('./run.mjs').replaceAll('\r\n', '\n')) };
-const base = !save && existsSync(file) ? JSON.parse(read('./baseline.local.json')) : null;
-if (base && JSON.stringify(base.env) !== JSON.stringify(env)) {
-    throw Error('Environment or suite changed. Archive baseline.local.json and run npm run bench:save locally.');
+const file = name => new URL(name, import.meta.url);
+const read = name => readFileSync(file(name), 'utf8').replaceAll('\r\n', '\n');
+const {version} = JSON.parse(read('../package.json'));
+const {dependencies} = JSON.parse(read('package.json'));
+
+const mixed = read('../README.md').repeat(10).slice(0, 10000);
+const long = ('这是**中文**与 *English*，参考 [文档](https://example.org) 和 `write()`，公式 $a+b$。 '+'明显自相矛盾的描述'.repeat(10)).repeat(50).slice(0, mixed.length);
+const docs = {full: [mixed], multi: mixed.match(/[\s\S]{1,8}/g), long: long.match(/[\s\S]{1,8}/g)};
+const median = data => [...data].sort((a, b) => a - b)[Math.floor(data.length / 2)];
+
+let result;
+
+function measure(run, version) {
+	const cases = {};
+	for (const [key, chunks] of Object.entries(docs)) {
+		function batch(n) {
+			const start = performance.now();
+			for (let i = 0; i < n; i++) if (!run(chunks)) throw Error(`Empty output: ${key}`);
+			return performance.now() - start;
+		}
+
+		batch(4);
+		let n = 1;
+		while (batch(n) < 30 && n < 8192) n *= 2;
+		const batchMs = Array.from({length: 7}, () => batch(n));
+		cases[key] = {n, batchMs, msPerDoc: median(batchMs) / n};
+	}
+
+	const cells = Object.keys(cases).map(key => {
+		const ms = cases[key].msPerDoc;
+		return `${ms.toFixed(3)} (${(result ? ms / result.cases[key].msPerDoc : 1).toFixed(2)}×)`;
+	});
+	console.log(`| ${version} | ${cells.join(' | ')} |`);
+	return {version, cases};
 }
-const result = { env, date: new Date().toISOString(), version: JSON.parse(read('../package.json')).version,
-    source: hash(['index','parser','inline','table','syntax','tokens','source'].map(n => read(`../${n}.js`)).join('\n')), cases: {} };
-const docs = {
-    mixed: '# 增量渲染\n\n这是**“中文”**与 *English*，参考 [文档](https://example.org) 和 `write()`。\n\n> 示例 $a+b$\n\n- 一\n- 二\n\n'.repeat(220),
-    code: '```js\n' + 'const answer = items.map(x => x.value);\n'.repeat(900) + '```\n',
-    table: ('| key | value |\n|:---|---:|\n' + '| `id` | **42** |\n'.repeat(60) + '\n').repeat(30),
-    fallback: '未完成的 **强调与 [链接](abc 以及 `代码\n\n'.repeat(650)
-};
-let chars = 0, discarded = 0;
-const renderer = { beginToken() {}, commitToken() {}, attr() {},
-    discardToken() { discarded++; }, append(s) { chars += s.length; } };
-const median = a => [...a].sort((x,y) => x-y)[Math.floor(a.length/2)];
-console.log(env.cpu, env.node, base ? `vs ${base.version} ${base.date}` : 'no comparison');
-console.log('case/chunk         MB/s   ms/doc   MAD%   throughput change');
-for (const [name, text] of Object.entries(docs)) {
-    for (const size of [Infinity, 256, 16, 1]) {
-        const key = name + '/' + (isFinite(size) ? size : 'full');
-        const chunks = [];
-        for (let i = 0; i < text.length; i += size) chunks.push(text.slice(i, i + size));
-        function run() {
-            chars = discarded = 0;
-            const parser = createMarkdownParser(renderer, { stream: true });
-            for (const chunk of chunks) parser.write(chunk);
-            parser.end();
-        }
-        function batch(n) {
-            const start = performance.now();
-            for (let i = 0; i < n; i++) run();
-            return performance.now() - start;
-        }
-        batch(4);
-        let n = 1;
-        while (batch(n) < 30 && n < 4096) n *= 2;
-        const samples = Array.from({length: 7}, () => batch(n) / n);
-        if (!chars || (name === 'fallback' && !discarded)) throw Error('Unexpected events: ' + key);
-        const ms = median(samples), bytes = Buffer.byteLength(text);
-        const mbps = bytes / ms / 1000;
-        const mad = median(samples.map(x => Math.abs(x-ms))) / ms * 100;
-        result.cases[key] = { bytes, chunks: chunks.length, n, samples, ms, mbps, mad, chars, discarded };
-        const old = base?.cases[key];
-        const diff = old ? ((mbps / old.mbps - 1)*100).toFixed(1) + '%' : '-';
-        console.log(key.padEnd(16), mbps.toFixed(2).padStart(7), ms.toFixed(3).padStart(8), mad.toFixed(1).padStart(6), diff.padStart(9));
-    }
+
+console.log('| 解析器 | 全量写入 | 多段流式 | 长单段流式 |\n|---|---:|---:|---:|');
+
+result = measure(chunks => {
+	const hr = createHtmlRenderer();
+	let count = 0;
+    const parser = createMarkdownParser(hr, {stream: true});
+    for (const chunk of chunks) {
+		parser.write(chunk);
+		count += hr.html.length;
+	}
+    parser.end();
+	count += hr.html.length;
+    return count;
+}, 'mdstream '+version);
+
+for (const [name, pinned] of Object.entries(dependencies)) {
+	let v;
+	try {
+		v = JSON.parse(read(`node_modules/${name}/package.json`)).version;
+	} catch { continue }
+
+	if (v !== pinned) throw Error(`Wrong version: ${name}`);
+	const lib = await import(name);
+	if (name === '@paulrichez/streaming-markdown') {
+		let count;
+		const renderer = {
+			add_token() {},
+            end_token() {},
+            set_attr() {},
+            add_text(_, text) {
+				count += text.length;
+			}
+		};
+		measure(chunks => {
+			count = 0;
+			const parser = lib.parser(renderer);
+			for (const chunk of chunks) lib.parser_write(parser, chunk);
+			lib.parser_end(parser);
+			return count;
+		}, name+" "+pinned);
+	} else if (name === '@pierre/words') {
+		measure(chunks => {
+			if (chunks.length === 1) return lib.renderToHtml(chunks[0]).length;
+			const session = lib.createHtmlSession();
+			let text = '', last = 0;
+			for (const chunk of chunks) {
+				last += session.render(text += chunk).html.length;
+			}
+			return last;
+		}, name+" "+pinned);
+	} else if (name === 'marked') {
+		measure(chunks => {
+			let text = '', tokens = 0;
+			for (const chunk of chunks) tokens += lib.marked(text += chunk).length;
+			return tokens;
+		}, name+" "+pinned);
+	} else throw Error(`Missing adapter: ${name}`);
 }
-if (save) {
-    writeFileSync(file, JSON.stringify(result, null, 2) + '\n');
-    console.log('Saved bench/baseline.local.json');
-} else if (!base) console.log('Run npm run bench:save to record a local baseline.');

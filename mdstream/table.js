@@ -11,6 +11,7 @@ export function alignment(line) {
 	if (cells.length < 2) return;
 	if (!cells[0]) cells.shift();
 	if (!cells.at(-1)) cells.pop();
+
 	const align = [];
 	for (const cell of cells) {
 		const s = cell.trim();
@@ -98,6 +99,12 @@ export class TableRow {
 	 * @returns {void}
 	 */
 	flush() { this.#inline.flush(); }
+
+	discard() {
+		this.#inline.discard();
+		if (this.#column < this.#align.length) this.#out.discardToken(T.TABLE_CELL);
+		this.#out.discardToken(T.TABLE_ROW);
+	}
 
 	/**
 	 * @param {boolean} [allowPlain]

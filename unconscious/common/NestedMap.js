@@ -94,19 +94,19 @@ export class NestedMap {
 			this.#size -= descents;
 			node.v = EMPTY;
 			node.c = null;
-
-			// 自底向上回收空节点；某层非空则祖先一定非空
-			for (let i = stack.length - 2; i >= 0; i -= 2) {
-				const parent = stack[i];
-				const key = stack[i + 1];
-				parent.c.delete(key);
-
-				if (parent.c.size || parent.v !== EMPTY) break;
-			}
 		} else {
 			if (node.v === EMPTY) return false;
 			this.#size--;
 			node.v = EMPTY;
+		}
+
+		// 自底向上回收空节点；某层非空则祖先一定非空
+		for (let i = stack.length - 2; i >= 0; i -= 2) {
+			const parent = stack[i];
+			const key = stack[i + 1];
+			parent.c.delete(key);
+
+			if (parent.c.size || parent.v !== EMPTY) break;
 		}
 
 		return true;

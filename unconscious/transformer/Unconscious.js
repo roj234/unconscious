@@ -317,6 +317,7 @@ function createPlugin(_, options) {
 
 					const node = path.get("openingElement");
 					if (node.node.name.name === 'svg') ns.push('svg');
+					if (node.node.name.name === 'math') ns.push('math');
 				},
 				exit(path, file) {
 					const node = path.get("openingElement");
@@ -340,6 +341,7 @@ function createPlugin(_, options) {
 						if (ns.length) namespace = ns.at(-1);
 						namespace ||= SVG_TAGS.has(tagName) ? 'svg' : '';
 						if (tagName === 'svg') ns.pop();
+						if (tagName === 'math') ns.pop();
 
 						if (isFirstCharUpperCase(tagName)) {
 							// 创建组件

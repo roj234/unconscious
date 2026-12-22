@@ -1,6 +1,6 @@
 import {Source} from './source.js';
 import * as T from './tokens.js';
-import {destination, flanking, punctuation, readTag} from './syntax.js';
+import {createInlineFrame, createPending, destination, flanking, punctuation, readTag} from './syntax.js';
 
 /**
  * A node kept open on the inline stack, plus its per-type state.
@@ -9,6 +9,7 @@ import {destination, flanking, punctuation, readTag} from './syntax.js';
  * @property {number} start
  * @property {number} width
  * @property {string} [mark] Emphasis delimiter.
+ * @property {string} [end] Closing math delimiter.
  * @property {string} [marker] Opening math delimiter.
  * @property {string} [name] HTML element name.
  * @property {boolean} [raw] Whether the element holds raw text.
@@ -58,6 +59,25 @@ const MAX_NESTING = 32;
 
 // Skip only ordinary runs. Leave trailing whitespace to the break/cell logic.
 const plain = /(?![ \t])(?:[^\n\x60*_~\\!$\[\]<|#"“”h]|h(?!t|$))+/y;
+
+// Only skip a whole, plain bracket pair. Require a real character after ']':
+// at a chunk boundary the next write could still start with '('.
+const notLink = /!?\[(?:[^\n\x60*_~\\!$\[\]<|#"“”h]|h(?!t)){0,48}\](?=[^(])/y;
+
+// Only the first unescaped dollar can close inline math. Leave escapes to #math.
+const dollarEnd = /[^\\$\n]{1,48}\$/y;
+
+/**
+ * @param {string} chunk
+ * @param {number} offset
+ */
+const failedDollarEnd = (chunk, offset) => {
+	dollarEnd.lastIndex = offset;
+	if (!dollarEnd.test(chunk)) return 0;
+	const end = dollarEnd.lastIndex;
+	if (/\s/.test(chunk[end - 2])) return end;
+	return isPriceBoundary(chunk[end]) ? 0 : end + 1;
+};
 
 // One logical inline region: a paragraph, a heading, or a single table row.
 // Positions refer to this region after stripping container prefixes. Only open
@@ -140,6 +160,11 @@ export class Inline {
 	 */
 	get source() { return this.#source; }
 
+	// Abandon open predictions without resolving them at EOF.
+	discard() {
+		while (this.#stack.length) this.#renderer.discardToken(this.#stack.pop().type);
+	}
+
 	/**
 	 * @param {string} text
 	 * @returns {void}
@@ -168,6 +193,7 @@ export class Inline {
 			this.#parse();
 			if (this.#pending) this.#resolve('', this.#source.length);
 			if (this.#cursor < this.#source.length) continue;
+
 			const top = this.#top;
 			if (!top || keepHtml && this.#htmlPath) break;
 			if (top.type === T.RAW_URL) this.#endUrl(this.#cursor);
@@ -175,6 +201,7 @@ export class Inline {
 			else if (top.closingDollar) this.#close();
 			else this.#rollback();
 		}
+
 		this.#spaces = '';
 		this.flush();
 		return this.#stack;
@@ -200,10 +227,11 @@ export class Inline {
 					continue;
 				}
 			}
+
 			this.#cursor++;
 			// Reading directly from the appended chunk avoids flattening the
 			// entire accumulated string on every write of a single character.
-			this.#step(i < start ? this.#source.char(i) : chunk[i - start], i);
+			this.#step(i < start ? this.#source.char(i) : chunk[i - start], i, chunk, start);
 			if (this.#cursor === i) throw new Error(`Inline parser stalled at ${i}`);
 		}
 	}
@@ -212,7 +240,7 @@ export class Inline {
 	 * @param {number} type
 	 * @param {number} start
 	 * @param {number} width
-	 * @param {object} [state]
+	 * @param {Partial<InlineFrame>} [state]
 	 * @param {string} [marker]
 	 * @returns {void}
 	 */
@@ -220,7 +248,7 @@ export class Inline {
 		this.flush();
 		this.#boundary(type === T.HTML_ELEMENT && this.#options.blockTags.has(marker));
 		this.#renderer.beginToken(type, marker);
-		this.#stack.push({ type, start, width, ...state });
+		this.#stack.push(createInlineFrame(type, start, width, state));
 	}
 
 	/**
@@ -243,16 +271,20 @@ export class Inline {
 		this.#renderer.discardToken(frame.type);
 		this.#spaces = '';
 		this.#pending = undefined;
+
+		// Replay the body, but treat the failed opener as literal text.
 		const resume = frame.start + frame.width;
-		// Malformed input like '[a]('.repeat(n) otherwise retries every
-		// suffix. Budget by the offset reached, never the current chunk size.
-		this.#replayed += this.#cursor - resume;
-		if (this.#replayed > 1024 + 8 * this.#cursor) this.#literalUntil = Math.max(this.#literalUntil, this.#cursor);
+		this.#chargeReplay(frame.start, frame.width, this.#cursor);
 		this.#cursor = resume;
 		this.#text = this.#literal(frame.start, resume);
-		// A surrounding candidate can fail too. Do not open a failed child
-		// again when replaying the same range in its parent.
-		(this.#failed ??= new Map()).set(frame.start, frame.width);
+	}
+
+	#chargeReplay(start, width, end) {
+		// Only an enclosing frame can replay this opener. Even top-level
+		// failures must count toward the budget for inputs like '[a]('.repeat(n).
+		if (this.#top) (this.#failed ??= new Map()).set(start, width);
+		this.#replayed += end - (start + width);
+		if (this.#replayed > 1024 + 8 * end) this.#literalUntil = Math.max(this.#literalUntil, end);
 	}
 
 	/**
@@ -264,7 +296,7 @@ export class Inline {
 		// A failed nested label still owns its matching ']' on every replay.
 		const parent = this.#top;
 		if (parent && isLink(parent.type) && (this.#source.char(start) === '[' || this.#source.slice(start, end) === '![')) {
-			parent.depth = (parent.depth ?? 0) + 1;
+			parent.depth++;
 		}
 		// An unmatched LaTeX opener is an ordinary Markdown escape.
 		return this.#source.slice(start + Number(this.#source.char(start) === '\\'), end);
@@ -273,10 +305,12 @@ export class Inline {
 	/**
 	 * @param {string} c
 	 * @param {number} i
+	 * @param {string} chunk
+	 * @param {number} start
 	 * @returns {void}
 	 */
-	#step(c, i) {
-		if (this.#pending && this.#resolve(c, i)) return;
+	#step(c, i, chunk, start) {
+		if (this.#pending && this.#resolve(c, i, chunk, start)) return;
 		let top = this.#top;
 		// The character after a closing '$' or bare URL belongs to the
 		// parent (for example the ']' in [$x$](url)).
@@ -289,10 +323,11 @@ export class Inline {
 			this.#endUrl(i);
 			top = this.#top;
 		}
+
 		if (top) {
 			switch (top.type) {
 				case T.CODE_INLINE:
-					if (c === '`') this.#pending = { kind: '`', start: i };
+					if (c === '`') this.#pending = createPending('`', i);
 					else if (!top.leadingSpace) this.#text += c === '\n' ? ' ' : c;
 					return;
 				case T.EQUATION_BLOCK:
@@ -325,12 +360,14 @@ export class Inline {
 			this.#break(this.#spaces.endsWith('  '));
 			return;
 		}
+
 		// An ATX closing run is optional and only disappears at the end.
 		if (c === '#' && (this.#atStart || this.#spaces) && !top &&
 			this.#parent >= T.HEADING_1 && this.#parent <= T.HEADING_6) {
-			this.#pending = { kind: '#', start: i };
+			this.#pending = createPending('#', i);
 			return;
 		}
+
 		if (c === '|' && (!top || top.start < this.lineStart && this.#htmlPath)) {
 			this.#pipes.push(i);
 			if (this.#pipe) {
@@ -341,10 +378,12 @@ export class Inline {
 				return;
 			}
 		}
+
 		this.#text += this.#spaces;
 		this.#spaces = '';
 		const first = this.#atStart;
 		this.#atStart = false;
+
 		const failed = this.#failed?.get(i);
 		if (failed) {
 			this.#cursor = i + failed;
@@ -352,29 +391,44 @@ export class Inline {
 			return;
 		}
 		if (i < this.#literalUntil || this.#stack.length >= MAX_NESTING) {
-			if (c === '\\') this.#pending = { kind: c, start: i, literal: true };
+			if (c === '\\') this.#pending = createPending(c, i, false, true);
 			else this.#text += c;
 			return;
 		}
+
 		switch (c) {
-			case '`': case '*': case '_': case '~': case '\\': case '!':
-				this.#pending = { kind: c, start: i };
+			case '`': case '*': case '_': case '~': case '\\':
+				this.#pending = createPending(c, i);
 				return;
 			case '$':
 				if (first || isBreak(this.#source.char(i-1)) || /[(*|\[]/.test(this.#source.char(i-1))) {
-					this.#pending = { kind: c, start: i, first };
+					this.#pending = createPending(c, i, first);
 					return;
 				}
 				break;
-			case '[':
-				this.#open(T.LINK, i, 1);
+			case '!': case '[':
+				// 链接和图像剪枝，跳过不可能产生链接的文本，避免撤销
+				if (i >= start && i + 2 < this.#source.length) {
+					notLink.lastIndex = i - start;
+					if (notLink.test(chunk)) {
+						// Consume both brackets, leaving any enclosing label's depth intact.
+						this.#text += chunk.slice(i - start, notLink.lastIndex);
+						this.#cursor = start + notLink.lastIndex;
+						// Match the budget of a split write failing on the character after ']'.
+						this.#chargeReplay(i, c === '!' ? 2 : 1, this.#cursor + 1);
+						return;
+					}
+				}
+
+				if (c === '!') this.#pending = createPending(c, i);
+				else this.#open(T.LINK, i, 1);
 				return;
 			case '<':
-				this.#pending = { kind: c, start: i };
+				this.#pending = createPending(c, i);
 				return;
 			case 'h':
 				if ((first || isBreak(this.#source.char(i-1))) && !this.#stack.some(f => isLink(f.type))) {
-					this.#pending = { kind: c, start: i };
+					this.#pending = createPending(c, i);
 					return;
 				}
 				break;
@@ -423,12 +477,15 @@ export class Inline {
 	/**
 	 * @param {string | undefined} c
 	 * @param {number} i
+	 * @param {string} [chunk]
+	 * @param {number} [chunkStart]
 	 * @returns {boolean}
 	 */
-	#resolve(c, i) {
+	#resolve(c, i, chunk, chunkStart) {
 		const p = this.#pending;
 		const { kind, start } = p;
 		this.#pending = undefined;
+
 		switch (kind) {
 			case '#':
 				if (!c) return true;
@@ -456,8 +513,21 @@ export class Inline {
 					this.#openMath('$$', start);
 					return true;
 				}
-				if (!c || /[\s$]/.test(c)) this.#text += '$';
-				else this.#openMath('$', start);
+				if (!c || /[\s$]/.test(c)) { this.#text += '$'; return false; }
+
+				// 公式剪枝，避免无效预测
+				const end = i >= chunkStart && i + 1 < this.#source.length && failedDollarEnd(chunk, i - chunkStart);
+				if (end) {
+					// Preserve the soft-break boundary that #open would have resolved.
+					this.flush();
+					this.#boundary(false);
+
+					// Match rollback's budget, but parse the body as Markdown just once.
+					this.#chargeReplay(start, 1, chunkStart + end);
+					this.#text += '$';
+				} else {
+					this.#openMath('$', start);
+				}
 				return false;
 			case 'h': {
 				const prefix = this.#source.slice(start, i) + c;
@@ -538,11 +608,13 @@ export class Inline {
 			this.#close();
 			left -= top.width;
 		}
+
 		if (!left) return;
 		if (!open || this.#stack.length >= MAX_NESTING || (mark === '~' && left !== 2)) {
 			this.#text += mark.repeat(left);
 			return;
 		}
+
 		// Limit a run to one outer and one inner delimiter. The rest is
 		// literal, so a line of thousands of '*' cannot create a deep tree.
 		if (left > 3) { this.#text += mark.repeat(left - 3); left = 3; }
@@ -578,6 +650,7 @@ export class Inline {
 			this.#cursor++;
 			return false;
 		}
+
 		if (frame.slash) {
 			frame.slash = false;
 			if (frame.marker[0] === '\\' && c === frame.end) this.#close();
@@ -589,6 +662,7 @@ export class Inline {
 			if (c === '$') { this.#close(); return true; }
 			this.#text += '$';
 		}
+
 		if (c === '\\') frame.slash = true;
 		else if (c === '$' && frame.marker === '$$') frame.dollar = true;
 		else if (c === '$' && frame.marker === '$') {
@@ -614,6 +688,7 @@ export class Inline {
 			}
 			return true;
 		}
+
 		if (!frame.url) {
 			if (c !== ']') return false;
 			if (frame.depth) { frame.depth--; return false; }
@@ -622,6 +697,7 @@ export class Inline {
 			frame.afterLabel = true;
 			return true;
 		}
+
 		if (c === '\n') this.#rollback();
 		else if (frame.escape) frame.escape = false;
 		else if (c === '\\') frame.escape = true;
@@ -669,6 +745,7 @@ export class Inline {
 					while (this.#stack.length > index) this.#close();
 					return true;
 				}
+
 				if (!top?.raw && this.blocks?.some(f => f.name === tag.name)) {
 					while (this.#stack.length) this.#close();
 					this.closing = p.start;

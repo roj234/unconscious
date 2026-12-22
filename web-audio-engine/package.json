@@ -1,14 +1,17 @@
 {
   "name": "@roj234/web-audio-engine",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "license": "BSD-3-Clause",
-  "description": "100% by AI. fixed some other impls' bug",
+  "description": "修复了 npm 上同名无前缀包的 bug；好吧我没修，我直接让 AI 写。",
   "exports": {
     ".": {
       "_types": "./types/index.d.ts",
       "import": "./offline-audio-context.js",
       "default": "./offline-audio-context.js"
     }
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\""
   }
 }

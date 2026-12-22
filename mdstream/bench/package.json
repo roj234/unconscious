@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@paulrichez/streaming-markdown": "0.3.2",
+    "@pierre/words": "0.3.0",
+    "marked": "18.4.2"
+  }
+}
