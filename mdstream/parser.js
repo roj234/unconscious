@@ -182,7 +182,7 @@ class MarkdownParser {
 			this.#previous = line.raw.at(-1);
 		} else {
 			const inline = leaf?.inline;
-			if (!inline || (started && inline !== sink)) return false;
+			if (!inline || inline.paragraphUnwrapped || (started && inline !== sink)) return false;
 
 			const {source} = inline;
 			// Replay across lines only when the logical source still matches
@@ -476,7 +476,7 @@ class MarkdownParser {
 
 		const { lineStart, container } = inline;
 		const header = inline.source.slice(lineStart);
-		if (!header.includes('|')) return false;
+		if (!header.includes('|') || inline.paragraphUnwrapped) return false;
 		if (!container || container.start >= lineStart) inline.end();
 		if (headerWidth(inline, lineStart) !== align.length) return false;
 
@@ -511,7 +511,7 @@ class MarkdownParser {
 		const frames = inline?.end(interrupt && !!inline.container);
 		const unwrap = leaf.type === T.PARAGRAPH &&
 			(frames?.length || inline.hasBlockTag || this.#options.noParagraphTags.has(this.#blocks.at(-1)?.name));
-		if (unwrap) this.#renderer.discardToken(T.PARAGRAPH, frames?.length ?? 0);
+		if (unwrap && !inline.paragraphUnwrapped) this.#renderer.discardToken(T.PARAGRAPH, frames?.length ?? 0);
 
 		// Keep open HTML elements on the block stack across paragraph boundaries.
 		for (const { type, name } of frames ?? []) {

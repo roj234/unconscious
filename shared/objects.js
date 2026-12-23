@@ -7,13 +7,14 @@ export const betterObject = /*#__PURE__*/ Object.create(null, {
 });
 
 const root = /*#__PURE__*/ Object.create(null);
+
 /**
  * @template T
  * @param {T} input
  * @param {Object} [prototype=null]
  * @return {Readonly<T>}
  */
-export const immutableObjectMap = (input, prototype = root) => Object.freeze(Object.assign(Object.create(prototype), input));
+export const immutableObjectMap = /* @__NO_SIDE_EFFECTS__ */ (input, prototype = root) => Object.freeze(Object.assign(Object.create(prototype), input));
 
 const SET = '=', DEL = '-', STR = 's', ARR = '[', ARGS = 'v';
 

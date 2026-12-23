@@ -1,3 +1,4 @@
+import * as MathState from './math-state.js';
 import {VOID_TAGS} from './tokens.js';
 
 // Only inspect a completed candidate. The caller tracks quotes while consuming
@@ -145,6 +146,6 @@ export const createPending = (kind, start, first = false, literal = false) => ({
 export const createInlineFrame = (type, start, width, state) => ({
 	type, start, width, mark: state?.mark, marker: state?.marker, end: state?.end,
 	name: state?.name, raw: state?.raw, leadingSpace: state?.leadingSpace,
-	slash: false, dollar: false, closingDollar: false, afterLabel: false,
+	mathState: MathState.TEXT, afterLabel: false,
 	url: undefined, depth: 0, escape: false, quote: state?.quote, hasBlockTag: false
 });

@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "katex": "0.16.22",
+    "@xmldom/xmldom": "0.8.11"
+  }
+}

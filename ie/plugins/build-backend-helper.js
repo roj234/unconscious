@@ -50,12 +50,18 @@ export function stripComments(code) {
 		} else if (char === '/' && code[i - 1] !== '\\') {
 			const next = code[i + 1];
 			if (next === '/' || next === '*') {
-				let j = i;
-				while (j > 0 && (code[j - 1] === ' ' || code[j - 1] === '\t')) j--;
-				output += code.slice(prev, j);
-				prev = i + 2;
+				let j = i + 2;
+				while (code[j] === ' ' || code[j] === '\t') j++;
 
-				inComment = next;
+				const nextNext = code[j];
+				if (nextNext !== '#' && nextNext !== '@') {
+					let j = i;
+					while (j > 0 && (code[j - 1] === ' ' || code[j - 1] === '\t')) j--;
+
+					output += code.slice(prev, j);
+					prev = i + 2;
+					inComment = next;
+				}
 				i++;
 			}
 		}
@@ -148,7 +154,7 @@ export function nodeResolve({removeComment = true, basePath} = {}) {
 			);
 
 			if (!removeComment) return { code, map: null };
-			return { code: '// '+id+"\n"+stripComments(code).replaceAll(/\n\n\n+/g, '\n\n').trim(), map: null };
+			return { code: '// '+path.relative(basePath, id)+"\n"+stripComments(code).replaceAll(/\n\n\n+/g, '\n\n').trim(), map: null };
 		}
 	};
 }

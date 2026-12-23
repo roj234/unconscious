@@ -1,0 +1,8 @@
+{
+  "dependencies": {
+    "@fontsource/stix-two-math": "5.3.1",
+    "fontkit": "^3.1.1",
+    "@roj234/ie-plugin-purge-iconfont": "^1.0.0",
+    "harfbuzzjs": "1.6.4"
+  }
+}

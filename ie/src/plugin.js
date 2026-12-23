@@ -4,7 +4,7 @@
  * 这只是临时方案。之后我会在这里设计我自己的API
  */
 import picomatch from 'picomatch';
-import {normalizePath as myNormalize} from "@roj234/shared/path";
+import {posix, sep} from 'node:path';
 import {createMatcher} from "@roj234/shared/strings";
 
 export const defineConfig = config => config;
@@ -13,7 +13,9 @@ export const resolveConfig = async c => c;
 export const mergeConfig = (a, b) => ({...a, ...b});
 export const version = 'v7.0.0';
 
-export const normalizePath = p => myNormalize(p).join('/');
+export const normalizePath = sep === '\\'
+	? p => posix.normalize(p.replaceAll('\\', '/'))
+	: posix.normalize;
 
 function toMatcher(pattern, options) {
 	if (pattern == null) return null;

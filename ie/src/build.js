@@ -129,8 +129,30 @@ export async function build(options = {}) {
 		},
 	}
 
+	const pre = [], mid = [], post = [];
+	config.plugins.forEach(p => {
+		const hookThis = {
+			info: m => log.info(`[plugin ${p.name}] ${m}`),
+			warn: m => log.warn(`[plugin ${p.name}] ${m}`),
+			error: m => log.error(`[plugin ${p.name}] ${m}`),
+		};
+
+		const cloned = {...hookThis, ...p};
+		delete cloned.generateBundle;
+		for (const [k, v] of Object.entries(cloned)) {
+			cloned[k] = typeof v === 'function' ? v.bind(cloned) : v;
+		}
+
+		switch (p.enforce) {
+			case 'pre': pre.push(cloned); break;
+			case 'post': post.push(cloned); break;
+			default: mid.push(cloned); break;
+		}
+	})
+
 	// ────────── 插件 ──────────
 	const plugins = [
+		...pre,
 		{
 			name: 'ie:pre',
 			resolveId(source, importer) {
@@ -141,14 +163,7 @@ export async function build(options = {}) {
 				return r.id.endsWith('.css') ? {id, moduleSideEffects: 'no-treeshake'} : id;
 			},
 		},
-		...config.plugins.map(p => {
-			const cloned = {...p};
-			delete cloned.generateBundle;
-			for (const [k, v] of Object.entries(cloned)) {
-				cloned[k] = typeof v === 'function' ? v.bind(p) : v;
-			}
-			return cloned;
-		}),
+		...mid,
 		{
 			name: 'ie:post',
 			async load(id) {
@@ -230,6 +245,7 @@ export async function build(options = {}) {
 				}
 			},
 		},
+		...post
 	];
 
 

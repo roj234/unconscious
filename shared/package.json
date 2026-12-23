@@ -26,5 +26,6 @@
 			"types": "./types/base64.d.ts",
 			"import": "./base64.js"
 		}
-	}
+	},
+	"sideEffects": false
 }

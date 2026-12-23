@@ -1,3 +1,4 @@
+import * as MathState from './math-state.js';
 import {Source} from './source.js';
 import * as T from './tokens.js';
 import {createInlineFrame, createPending, destination, flanking, punctuation, readTag} from './syntax.js';
@@ -14,9 +15,7 @@ import {createInlineFrame, createPending, destination, flanking, punctuation, re
  * @property {string} [name] HTML element name.
  * @property {boolean} [raw] Whether the element holds raw text.
  * @property {boolean} [leadingSpace] Code span whose content is trimmed.
- * @property {boolean} [slash] Previous math character was a backslash.
- * @property {boolean} [dollar] Previous math character was a dollar sign.
- * @property {boolean} [closingDollar]
+ * @property {number} mathState
  * @property {boolean} [afterLabel] Link label closed, waiting for '('.
  * @property {number} [url] Offset where a link destination starts.
  * @property {number} [depth] Literal bracket depth in a label, then parenthesis depth in a destination.
@@ -56,6 +55,9 @@ const isLink = type => type === T.LINK || type === T.IMAGE;
 // Limit speculative nesting and the distance spent replaying failed openers.
 /** @type {number} */
 const MAX_NESTING = 32;
+
+// Output boundary, independent of the source position (#atStart).
+const BOUNDARY_INLINE = 0, BOUNDARY_BLOCK = 1, BOUNDARY_SOFT_BREAK = 2;
 
 // Skip only ordinary runs. Leave trailing whitespace to the break/cell logic.
 const plain = /(?![ \t])(?:[^\n\x60*_~\\!$\[\]<|#"“”h]|h(?!t|$))+/y;
@@ -107,6 +109,7 @@ export class Inline {
 	#spaces = '';
 	/** @type {boolean} */
 	#atStart = true;
+	#output = BOUNDARY_INLINE;
 	/** @type {Map<number, number>} */
 	#failed;
 	/** @type {number} */
@@ -122,6 +125,7 @@ export class Inline {
 	blocks;
 	// Propagate only committed descendants; rollback drops the frame's flag.
 	hasBlockTag = false;
+	paragraphUnwrapped = false;
 
 	/**
 	 * @param {Renderer} renderer
@@ -198,7 +202,7 @@ export class Inline {
 			if (!top || keepHtml && this.#htmlPath) break;
 			if (top.type === T.RAW_URL) this.#endUrl(this.#cursor);
 			else if (top.type === T.HTML_ELEMENT && !this.#pipe) this.#close();
-			else if (top.closingDollar) this.#close();
+			else if (top.mathState === MathState.INLINE_END) this.#close();
 			else this.#rollback();
 		}
 
@@ -246,7 +250,14 @@ export class Inline {
 	 */
 	#open(type, start, width, state, marker) {
 		this.flush();
-		this.#boundary(type === T.HTML_ELEMENT && this.#options.blockTags.has(marker));
+		const block = type === T.HTML_ELEMENT && this.#options.blockTags.has(marker);
+		this.#boundary(block);
+		// A leading block opener cannot be lost to an enclosing inline rollback.
+		// Drop the provisional paragraph before mounting the element, not at EOF.
+		if (block && start === 0 && this.#parent === T.PARAGRAPH && !this.paragraphUnwrapped) {
+			this.#renderer.discardToken(T.PARAGRAPH, 0);
+			this.paragraphUnwrapped = true;
+		}
 		this.#renderer.beginToken(type, marker);
 		this.#stack.push(createInlineFrame(type, start, width, state));
 	}
@@ -269,14 +280,24 @@ export class Inline {
 	#rollback() {
 		const frame = this.#stack.pop();
 		this.#renderer.discardToken(frame.type);
-		this.#spaces = '';
-		this.#pending = undefined;
-
 		// Replay the body, but treat the failed opener as literal text.
 		const resume = frame.start + frame.width;
 		this.#chargeReplay(frame.start, frame.width, this.#cursor);
-		this.#cursor = resume;
+		this.#resumeBody(resume);
 		this.#text = this.#literal(frame.start, resume);
+	}
+
+	// Both literal fallback and delimiter reordering replay from just after an opener.
+	#resumeBody(cursor) {
+		this.#cursor = cursor;
+		this.#text = '';
+		this.#spaces = '';
+		this.#pending = undefined;
+
+		// #open already resolved the preceding boundary. Any pending break
+		// belongs to the discarded body and will be parsed again on replay.
+		this.#output = BOUNDARY_INLINE;
+		this.#atStart = false;
 	}
 
 	#chargeReplay(start, width, end) {
@@ -314,7 +335,7 @@ export class Inline {
 		let top = this.#top;
 		// The character after a closing '$' or bare URL belongs to the
 		// parent (for example the ']' in [$x$](url)).
-		if (top?.closingDollar) {
+		if (top?.mathState === MathState.INLINE_END) {
 			if (!isPriceBoundary(c)) { this.#rollback(); return; }
 			this.#close();
 			top = this.#top;
@@ -445,17 +466,13 @@ export class Inline {
 		this.#text += c;
 	}
 
-	#softBreak = false;
-	#afterBlock = false;
-
 	// Wait for the next resolved token: a tag can span multiple writes.
 	#boundary(block) {
-		if (this.#softBreak && !block) {
+		if (this.#output === BOUNDARY_SOFT_BREAK && !block) {
 			this.#renderer.beginToken(T.LINE_BREAK);
 			this.#renderer.commitToken(T.LINE_BREAK);
 		}
-		this.#softBreak = false;
-		this.#afterBlock = block;
+		this.#output = block ? BOUNDARY_BLOCK : BOUNDARY_INLINE;
 	}
 
 	/**
@@ -466,7 +483,7 @@ export class Inline {
 		this.#spaces = '';
 		if (hard || this.#options.preserveLineBreaks) {
 			this.flush();
-			this.#softBreak = hard || !this.#afterBlock;
+			if (hard || this.#output !== BOUNDARY_BLOCK) this.#output = BOUNDARY_SOFT_BREAK;
 			if (hard) this.#boundary(false);
 		} else this.#text += ' ';
 		this.#atStart = true;
@@ -595,12 +612,11 @@ export class Inline {
 				parent?.mark === mark && parent.width === 1 && parent.start + 1 === top.start) {
 				// ***foo* bar**: the first closer determines which delimiter
 				// is inside. Swap the two open nodes and replay their content.
-				this.#text = '';
+				this.#resumeBody(parent.start + 3);
 				this.#renderer.discardToken(this.#stack.pop().type);
 				this.#renderer.discardToken(this.#stack.pop().type);
 				this.#open(T.STRONG, parent.start, 2, { mark });
 				this.#open(T.EMPHASIS, parent.start + 2, 1, { mark });
-				this.#cursor = parent.start + 3;
 				return;
 			}
 			if (top?.mark !== mark || top.width > left) break;
@@ -651,23 +667,23 @@ export class Inline {
 			return false;
 		}
 
-		if (frame.slash) {
-			frame.slash = false;
+		if (frame.mathState === MathState.ESCAPE) {
+			frame.mathState = MathState.TEXT;
 			if (frame.marker[0] === '\\' && c === frame.end) this.#close();
 			else this.#text += '\\' + c;
 			return true;
 		}
-		if (frame.dollar) {
-			frame.dollar = false;
+		if (frame.mathState === MathState.BLOCK_DOLLAR) {
+			frame.mathState = MathState.TEXT;
 			if (c === '$') { this.#close(); return true; }
 			this.#text += '$';
 		}
 
-		if (c === '\\') frame.slash = true;
-		else if (c === '$' && frame.marker === '$$') frame.dollar = true;
+		if (c === '\\') frame.mathState = MathState.ESCAPE;
+		else if (c === '$' && frame.marker === '$$') frame.mathState = MathState.BLOCK_DOLLAR;
 		else if (c === '$' && frame.marker === '$') {
 			if (/\s/.test(this.#source.char(i-1))) this.#rollback();
-			else frame.closingDollar = true;
+			else frame.mathState = MathState.INLINE_END;
 		} else this.#text += c;
 		return true;
 	}
@@ -694,6 +710,8 @@ export class Inline {
 			if (frame.depth) { frame.depth--; return false; }
 			this.#text += this.#spaces;
 			this.#spaces = '';
+			// A line-leading ']' bypasses the ordinary character path.
+			this.#atStart = false;
 			frame.afterLabel = true;
 			return true;
 		}

@@ -1,0 +1,35 @@
+{
+  "name": "@roj234/deltatex",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Incremental LaTeX math to native MathML for LLM streams",
+  "license": "BSD-3-Clause",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./styles.css": "./styles.css"
+  },
+  "types": "./index.d.ts",
+  "files": [
+    "*.js",
+    "index.d.ts",
+    "KATEX-LICENSE",
+    "styles.css",
+    "*.woff2",
+    "OFL.txt"
+  ],
+  "dependencies": {
+    "@roj234/shared": "^1.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.js",
+    "bench": "node bench/run.mjs"
+  },
+  "sideEffects": false
+}

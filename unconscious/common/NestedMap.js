@@ -98,6 +98,7 @@ export class NestedMap {
 			if (node.v === EMPTY) return false;
 			this.#size--;
 			node.v = EMPTY;
+			if (node.c?.size) return true;
 		}
 
 		// 自底向上回收空节点；某层非空则祖先一定非空

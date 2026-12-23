@@ -32,14 +32,15 @@
   - 不支持松散列表、单行嵌套列表、Setext 和引用等语法
   - 复杂场景的加粗和斜体与规范存在差异
 - 项目不包含公式和语法高亮的增量渲染
-  - 公式可以在提交后解析，或直接全量，反正不长
-  - 增量语法高亮详见后文
+  - 公式可使用我的 deltatex 包，或自行 KaTeX 全量解析，因为一般不长
+  - [真实场景](https://github.com/roj234/ai-chat/blob/main/src/markdown/renderer.js)基于 `hljs` 实现（没那么准的）启发式语法高亮，`shiki-stream` 有类似能力，但体积和性能都是问题。
+    - 它存在大量工程取舍，且强依赖我的Web框架，因此暂时不会独立成 hlstream 或类似包
 
 ## 使用方法
 
 见 `dom.js`， `html.js` 和 `index.html`，IDE可以自动更新这些文件，省得我自己维护文档  
 上述渲染器的设计用途是复制到自己的项目里作为模板，而不是直接让你导入，**参考实现不解析公式和语法高亮**。  
-另见[真实场景](https://github.com/roj234/ai-chat/blob/main/src/markdown/renderer.js)，它还基于 `hljs` 实现了启发式语法高亮，虽然 `shiki-stream` 有类似能力，但我更快（虽然不准，因为是启发式）。
+
 
 - `write(chunk)` 追加**新片段**。例如 `write('abc')`、`write('de')`。
 - `rewind(count)` 尽力回退末尾 count 个字符，返回 false 时需要调用方重新解析
@@ -79,7 +80,7 @@
 | [tokens.js](tokens.js) | 公共常量 |
 | [html.js](html.js)     | 参考字符串渲染器。 |
 | [dom.js](dom.js)       | 参考 DOM 渲染器（实际使用时，应过滤 HTML 属性）。 |
-
+| [text.js](text.js)     | 参考纯文本渲染器（**这个导出了，比 `remove-markdown` 好用**）。 |
 ## 性能测试; Node 24; Windows 10
 
 选取三种不同的解析方式作对照。全量和多段使用本文档的前 10000 字符；全量一次写入，流式每次 8 个字符，模拟 LLM 输出。长单段使用等长的单行文本，同样每 8 字符一块。  

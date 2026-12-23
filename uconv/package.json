@@ -1,0 +1,20 @@
+{
+  "name": "@roj234/uconv",
+  "description": "Mostly compatible iconv-lite alternate in 4KiB",
+  "license": "BSD-3-Clause",
+  "version": "1.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "browser": "./web.js",
+      "node": "./nodejs.js",
+      "default": "./web.js"
+    },
+    "./node": "./nodejs.js",
+    "./web": "./web.js",
+    "./core": "./table.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

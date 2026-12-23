@@ -7,6 +7,10 @@
     ".": {
       "types": "./types/index.d.ts",
       "import": "./index.js"
+    },
+    "./text.js": {
+      "types": "./types/text.d.ts",
+      "import": "./text.js"
     }
   },
   "license": "BSD-3-Clause",
@@ -21,9 +25,14 @@
     "parser",
     "render"
   ],
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
   "scripts": {
+    "build": "node build.mjs",
     "test:all": "node --test",
     "test": "node --test test/html.test.js test/stream.test.js",
     "bench": "node bench/run.mjs"
-  }
+  },
+  "sideEffects": false
 }

@@ -20,6 +20,34 @@ function parse(options, feed) {
 	return renderer.html;
 }
 
+test('固定种子：混合行内标记的逐字符和随机分片输出与整段一致', () => {
+	// Keep input generation independent of how many cuts each case needs.
+	function generator(seed) {
+		return limit => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % limit;
+	}
+	const pick = generator(49);
+	const cut = generator(2026);
+	const parts = ['\n', '[', ']', '(u)', '*', '**', '***', '`', '$', '$$', '\\', 'a', ' ', '<p>', '</p>', '[x]', '|', 'https://x', '!', 'b', '_'];
+	const options = { preserveLineBreaks: true, allowedTags: ['p'] };
+	for (let i = 0; i < 15000; i++) {
+		let source = 'a';
+		for (let j = 0; j < 10; j++) source += parts[pick(parts.length)];
+		const expected = renderHtml(source, options);
+		for (const width of [1, 7]) {
+			const chunks = [];
+			for (let start = 0; start < source.length;) {
+				const end = start + (width === 1 ? 1 : 1 + cut(width));
+				chunks.push(source.slice(start, end));
+				start = end;
+			}
+			const actual = parse({ ...options, stream: true }, parser => {
+				for (const chunk of chunks) parser.write(chunk);
+			});
+			assert.equal(actual, expected, `case ${i}: ${JSON.stringify(chunks)}`);
+		}
+	}
+});
+
 test('rewind: 分片撤销、重写和失败后续写', () => {
 	for (const stream of [false, true]) {
 		for (const [before, remove, after, ok] of [
@@ -436,4 +464,20 @@ test('块级 HTML 只解包当前段落，保留显式标签和空行分段', as
 			strictEqual(renderer.html.replaceAll('\n', ''), expected, source);
 		}
 	}
+});
+
+
+test('stream: summary is a direct child of details before the closing tag', () => {
+	const renderer = createHtmlRenderer();
+	const parser = createMarkdownParser(renderer, {allowedTags: ['details', 'summary', 'kbd'], preserveLineBreaks: true});
+	for (const c of '<details>\n<summary>') parser.write(c);
+	const html = () => renderer.html.replaceAll('\n', '');
+	assert.equal(html(), '<details><summary></summary></details>');
+	for (const c of '展开查看 HTML 示例</summary>') {
+		parser.write(c);
+		assert.ok(html().startsWith('<details><summary>'), html());
+	}
+	parser.write('\n\n使用 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴内容。\n\n</details>');
+	parser.end();
+	assert.equal(html(), '<details><summary>展开查看 HTML 示例</summary><p>使用 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴内容。</p></details>');
 });

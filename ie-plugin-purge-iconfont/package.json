@@ -1,0 +1,13 @@
+{
+  "name": "@roj234/ie-plugin-purge-iconfont",
+  "version": "1.0.0",
+  "description": "Purge iconfont woff2",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    },
+    "./woff2/*": "./woff2/*"
+  }
+}

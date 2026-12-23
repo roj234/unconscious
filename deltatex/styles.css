@@ -1,0 +1,16 @@
+/* STIX Two Math from @fontsource/stix-two-math 5.3.1 (SIL OFL, see OFL.txt). */
+@font-face {
+	font-family: DeltaTeX;
+	src: url('./math.woff2') format('woff2');
+	font-display: swap;
+}
+
+:where(math) {
+	font-family: DeltaTeX, math; font-size: 1.12em;
+
+	& merror {
+		color: var(--dt-error, #c62828);
+		background: var(--dt-error-bg, transparent);
+		border: 0;
+	}
+}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import Context, {AudioWorkletNode, AudioWorkletProcessor} from './offline-audio-context.js';
+import Context, {AudioWorkletNode, AudioWorkletProcessor} from '../offline-audio-context.js';
 
 const sr = 8192;
 function tone(ctx, value, start = 0, end = ctx.length) {
